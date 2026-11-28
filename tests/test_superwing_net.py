@@ -1,4 +1,5 @@
 """SuperWing tasks on the network: task definition, tolerance audits, a job on the mock ledger."""
+import hashlib
 import io
 import json
 import os
@@ -21,13 +22,40 @@ CLUSTER = {1: (0.06840604719936484, 0.01038646820948247), 3: (0.2124620680821094
 OUR_AREA_SCALE = 1.7633693114510065 / 1.7039010077986356   # our coefficients are larger by the area ratio
 
 
-def fake_runner(input_path, ic, options, work_name, n_proc):
+def fake_runner(input_path, ic, options, work_name, n_proc, restart=None):
     """What the container would return: the cluster's numbers on our area, plus a little noise that
-    differs per machine (MPI partitions), well inside the audit tolerance."""
+    differs per machine (MPI partitions), well inside the audit tolerance. No volume solution."""
     noise = random.Random(work_name).uniform(-2e-6, 2e-6)
     cl, cd = CLUSTER[ic]
     return {"status": "ok", "state": "converged", "CL": cl * OUR_AREA_SCALE + noise, "CD": cd * OUR_AREA_SCALE + noise,
             "CMz": 0.1, "n_step": float(options["nCycles"]), "seconds": 1.0, "output_sha256": "ab" * 32}
+
+
+def storing_runner(store, unconverged=()):
+    """Like fake_runner, but a solve also leaves a 'volume solution' in the store: a small JSON with the
+    forces and the residual it would restart with. Miners named in `unconverged` stop early (residual 13).
+    A restart reads the field back, as ADflow would, and drifts a little."""
+    def runner(input_path, ic, options, work_name, n_proc, restart=None):
+        if restart:
+            path = os.path.join(store, restart + ".cgns")
+            if not os.path.exists(path):
+                return {"status": "error", "code": "the solution to restart from is not in the store"}
+            with open(path) as f:
+                field = json.load(f)
+            first = {k: field[k] for k in ("ResRho", "CL", "CD")}
+            last = {"ResRho": field["ResRho"] * 0.95, "CL": field["CL"] + 5e-6, "CD": field["CD"] + 1e-6}
+            return {"status": "ok", "state": "converged", "CL": last["CL"], "CD": last["CD"], "CMz": 0.1,
+                    "n_step": float(options["nCycles"]), "seconds": 1.0, "output_sha256": "ef" * 32,
+                    "first": first, "last": last}
+        res = fake_runner(input_path, ic, options, work_name, n_proc)
+        resrho = 13.0 if work_name.split("-shape")[0] in unconverged else 0.1
+        data = json.dumps({"ResRho": resrho, "CL": res["CL"], "CD": res["CD"], "who": work_name}).encode()
+        sha = hashlib.sha256(data).hexdigest()
+        with open(os.path.join(store, sha + ".cgns"), "wb") as f:
+            f.write(data)
+        return dict(res, vol_sha256=sha, first={"ResRho": 150.0, "CL": 0.5, "CD": 0.03},
+                    last={"ResRho": resrho, "CL": res["CL"], "CD": res["CD"]})
+    return runner
 
 
 class TaskDefinitionTest(unittest.TestCase):
@@ -92,15 +120,18 @@ class MockJobTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)   # cleanups run last-in first-out: the ledger log closes first
 
-    def run_mock_job(self, **kw):
+    def run_mock_job(self, runner=None, **kw):
         ledger = MockSolanaProgram(log_dir=self.tmp.name)
         self.addCleanup(ledger.close)
+        store = os.path.join(self.tmp.name, "store")
+        os.makedirs(store, exist_ok=True)
+        runner = runner or storing_runner(store)
         with redirect_stdout(io.StringIO()):
-            report = run_job(ledger, CASE, [1, 3], OPTIONS, runner=fake_runner, log_dir=self.tmp.name, **kw)
+            report = run_job(ledger, CASE, [1, 3], OPTIONS, runner=runner, log_dir=self.tmp.name, store=store, **kw)
         return ledger, report
 
     def test_honest_miner_passes_the_tolerance_audit(self):
-        ledger, report = self.run_mock_job(local=1)
+        ledger, report = self.run_mock_job(local=1, audit="full")
         audited = [t for t in report["tasks"] if t["audited"]]   # one of the miner's tasks, picked by the seed
         self.assertEqual(len(audited), 1)
         self.assertTrue(audited[0]["audit_ok"])
@@ -112,18 +143,62 @@ class MockJobTest(unittest.TestCase):
         self.assertEqual(ledger.total_supply_held(), ledger.supply)
 
     def test_lazy_miner_is_caught_and_slashed(self):
-        ledger, report = self.run_mock_job(local=2, lazy=1)
+        ledger, report = self.run_mock_job(local=2, lazy=1, audit="full")
         honest, lazy = report["tasks"]
         self.assertEqual(lazy["miner"], "sw-miner-2")
         self.assertFalse(lazy["audit_ok"])
         self.assertEqual(lazy["status"], "rejected")
-        self.assertAlmostEqual(lazy["dCL"], 0.0, delta=1e-5)    # the verifier's numbers replace the fake
+        self.assertAlmostEqual(lazy["dCL"], 0.0, delta=1e-5)    # a full audit's numbers replace the fake
         self.assertEqual(honest["status"], "finalized")
         self.assertEqual(report["miners"]["sw-miner-2"]["slashed"], 200)
         self.assertEqual(report["miners"]["sw-miner-2"]["earned"], 0)
         self.assertEqual(report["paid"], 100)
         self.assertEqual(report["refund"], 100)
         self.assertEqual(ledger.total_supply_held(), ledger.supply)
+
+    def test_restart_audit_accepts_a_converged_field(self):
+        ledger, report = self.run_mock_job(local=1)
+        audited = [t for t in report["tasks"] if t["audited"]]
+        self.assertEqual(len(audited), 1)
+        self.assertTrue(audited[0]["audit_ok"])
+        self.assertEqual(audited[0]["audit_kind"], "restart")
+        self.assertIn("restart from the miner's field", audited[0]["audit_reason"])
+        self.assertEqual({t["status"] for t in report["tasks"]}, {"finalized"})
+        self.assertEqual(report["paid"], 200)
+
+    def test_restart_audit_catches_a_result_without_a_field(self):
+        ledger, report = self.run_mock_job(local=2, lazy=1)
+        lazy = report["tasks"][1]
+        self.assertFalse(lazy["audit_ok"])
+        self.assertIn("no volume solution", lazy["audit_reason"])
+        self.assertEqual(lazy["status"], "rejected")
+        self.assertEqual(report["miners"]["sw-miner-2"]["slashed"], 200)
+        self.assertEqual(report["tasks"][0]["status"], "finalized")
+        self.assertEqual(ledger.total_supply_held(), ledger.supply)
+
+    def test_restart_audit_catches_an_unfinished_run(self):
+        store = os.path.join(self.tmp.name, "store")
+        os.makedirs(store, exist_ok=True)
+        ledger, report = self.run_mock_job(runner=storing_runner(store, unconverged={"sw-miner-2"}), local=2)
+        early = report["tasks"][1]
+        self.assertFalse(early["audit_ok"])
+        self.assertIn("not converged", early["audit_reason"])
+        self.assertEqual(report["miners"]["sw-miner-2"]["slashed"], 200)
+
+    def test_restart_audit_rejects_a_manifest_that_does_not_match(self):
+        store = os.path.join(self.tmp.name, "store")
+        os.makedirs(store, exist_ok=True)
+        runner = storing_runner(store)
+        res = runner(None, 1, OPTIONS, "a-shape0000", 1)
+        h = sw.publish_manifest("g0-t0000", res, store)
+        ok, reason, _ = sw.restart_audit(None, 1, OPTIONS, dict(res, CL=res["CL"] + 0.01), h, "v", 1,
+                                         runner=runner, store=store)
+        self.assertFalse(ok)
+        self.assertIn("manifest", reason)
+        ok, reason, _ = sw.restart_audit(None, 1, OPTIONS, res, "00" * 32, "v", 1, runner=runner, store=store)
+        self.assertFalse(ok)
+        ok, reason, _ = sw.restart_audit(None, 1, OPTIONS, res, h, "v", 1, runner=runner, store=store)
+        self.assertTrue(ok, reason)
 
 
 if __name__ == "__main__":

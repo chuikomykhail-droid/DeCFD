@@ -13,9 +13,11 @@ and the job closed. At the end our numbers are put next to the TU Munich cluster
     python orchestrator_py/superwing_job.py --case pilot/superwing/cases/shape0000 --conditions 1,3 \\
         --ledger mock --local 2 --lazy 1
 
-Audits: every miner gets at least one of its tasks re-computed, picked with a secret seed whose
+Audits: every miner gets at least one of its tasks checked, picked with a secret seed whose
 hash is published before the tasks and the seed itself after them; on top of that every task
-is audited with probability --audit-rate. A caught miner's other tasks are all re-computed.
+is audited with probability --audit-rate. A caught miner's other tasks are all checked.
+--audit restart (the default) restarts ADflow from the miner's stored solution for a few dozen
+cycles, a few minutes; --audit full re-computes the task from scratch, as long as the miner took.
 """
 import argparse
 import hashlib
@@ -29,8 +31,9 @@ import time
 from network.ledger import create_ledger
 from network.solana_rpc import RpcError
 from network.wallet import short
-from superwing_tasks import (CL_TOL, CD_TOL, PILOT, canonical_options, fake_result, pipeline_hash, result_hash,
-                             result_values, run_superwing, task_spec, within_tolerance)
+from superwing_tasks import (CL_TOL, CD_TOL, PILOT, RESTART_CYCLES, canonical_options, fake_result, pipeline_hash,
+                             publish_manifest, restart_audit, result_hash, result_values, run_superwing, task_spec,
+                             within_tolerance)
 
 sys.path.insert(0, PILOT)
 from build_case import planform_area  # noqa: E402
@@ -107,7 +110,8 @@ def describe(res):
 
 def run_job(ledger, case_dir, conditions, options, local=1, lazy=0, remote=0, runner=run_superwing, n_proc=None,
             reward=100, stake=400, min_stake=200, slash=0.5, verifier_share=0.5, client_funds=10_000,
-            audit_rate=0.0, audit_seed=None, remote_timeout=8 * 3600, seed=1, log_dir=None):
+            audit_rate=0.0, audit_seed=None, remote_timeout=8 * 3600, seed=1, log_dir=None, audit="restart",
+            restart_cycles=RESTART_CYCLES, store=None):
     """Post, compute, audit and settle one job. Returns the report (also written to log_dir)."""
     n_proc = n_proc or os.cpu_count()
     options = canonical_options(options)
@@ -160,7 +164,7 @@ def run_job(ledger, case_dir, conditions, options, local=1, lazy=0, remote=0, ru
             continue
         res = fake_result(t["id"], m["pubkey"]) if m["lazy"] else \
             runner(input_path, t["ic"], options, f"{m['name']}-shape{shape:04d}", n_proc)
-        t["res"], t["hash"] = res, result_hash(t["id"], res)
+        t["res"], t["hash"] = res, publish_manifest(t["id"], res, store)
         ledger.submit_result(m["wallet"], t["id"], t["hash"], result=result_values(res))
         print(f"  {t['id']} <- {m['name']}: {describe(res)}{'  (faked)' if m['lazy'] else ''}")
     collect_remote(ledger, client, tasks, remote_timeout)
@@ -178,20 +182,33 @@ def run_job(ledger, case_dir, conditions, options, local=1, lazy=0, remote=0, ru
         t = todo.pop(0)
         if "audit" in t:
             continue
-        ref = runner(input_path, t["ic"], options, f"verifier-shape{shape:04d}", n_proc)
-        ok = within_tolerance(t["res"], ref)
-        verdict_hash = t["hash"] if ok else result_hash(t["id"], ref)
+        work = f"verifier-shape{shape:04d}"
+        t0 = time.time()
+        if audit == "restart" and t["res"].get("status") == "ok":
+            ok, reason, ref = restart_audit(input_path, t["ic"], options, t["res"], t["hash"], work, n_proc,
+                                            runner=runner, cycles=restart_cycles, store=store)
+        else:
+            ref = runner(input_path, t["ic"], options, work, n_proc)
+            ok = within_tolerance(t["res"], ref)
+            reason = ("full re-computation: " + (f"dCL {ref['CL'] - t['res']['CL']:+.1e}, dCD "
+                                                 f"{(ref['CD'] - t['res']['CD']) * 1e4:+.2f} counts"
+                                                 if ref.get("status") == "ok" and "CL" in t["res"] else describe(ref)))
+        minutes = (time.time() - t0) / 60
+        verdict_hash = t["hash"] if ok else result_hash(t["id"], ref or {"status": "error", "code": reason})
         matched = ledger.resolve_challenge(verifier, t["id"], verdict_hash)
-        t["audit"] = {"ok": matched, "verifier": ref}
+        t["audit"] = {"ok": matched, "kind": audit, "reason": reason, "minutes": round(minutes, 1),
+                      "verifier": ref if audit == "full" else None, "restart": ref if audit == "restart" else None}
         if matched:
-            print(f"  [audit] {t['id']} ({t['miner']['name']}) within tolerance: "
-                  f"dCL {ref['CL'] - t['res']['CL']:+.1e}, dCD {(ref['CD'] - t['res']['CD']) * 1e4:+.2f} counts")
+            print(f"  [audit] {t['id']} ({t['miner']['name']}) OK in {minutes:.1f} min: {reason}")
         else:
             acc = ledger.miner_account(t["miner"]["pubkey"])
-            print(f"  [FRAUD] {t['id']} by {t['miner']['name']}: claimed {describe(t['res'])}; "
-                  f"verifier {describe(ref)}. Slashed -> stake {acc['stake']}"
+            print(f"  [FRAUD] {t['id']} by {t['miner']['name']}: claimed {describe(t['res'])}; {reason} "
+                  f"({minutes:.1f} min). Slashed -> stake {acc['stake']}"
                   f"{'  >>> BANNED' if acc['status'] == 'banned' else ''}")
-            t["res"] = ref   # the verifier's result replaces the fake
+            if audit == "full" and ref and ref.get("status") == "ok":
+                t["res"] = ref   # a full audit's result replaces the fake
+            else:
+                t["res"] = {"status": "error", "code": "rejected by the audit"}
             caught.add(t["miner"]["name"])
             todo += [o for o in tasks if o["miner"] is t["miner"] and "audit" not in o and o["hash"] and o not in todo]
 
@@ -231,9 +248,15 @@ def build_report(ledger, case_dir, input_path, tasks, miners, binary, audit_seed
         res, ref = t.get("res") or {}, cluster.get(t["ic"], {})
         row = {"task": t["id"], "ic": t["ic"], "miner": t["miner"]["name"], "status": ledger.task_account(t["id"])["status"],
                "audited": "audit" in t, "audit_ok": t.get("audit", {}).get("ok"), "result_hash": t["hash"]}
-        ver = t.get("audit", {}).get("verifier") or {}
+        a = t.get("audit") or {}
+        ver = a.get("verifier") or {}
         if ver.get("status") == "ok":
             row.update(verifier_CL=ver["CL"], verifier_CD=ver["CD"])
+        if a:
+            row.update(audit_kind=a["kind"], audit_reason=a["reason"], audit_minutes=a["minutes"])
+            rs = a.get("restart") or {}
+            if rs.get("first"):
+                row.update(restart_first=rs["first"], restart_last=rs["last"])
         if res.get("status") == "ok":
             row.update(CL=res["CL"], CD=res["CD"], n_step=res["n_step"], CL_cluster_area=res["CL"] * scale,
                        CD_cluster_area=res["CD"] * scale)
@@ -285,6 +308,9 @@ def main():
     ap.add_argument("--np", type=int, default=None, help="MPI processes per computation (default: all CPUs)")
     ap.add_argument("--reward", type=int, default=100, help="tokens per task")
     ap.add_argument("--audit-rate", type=float, default=0.0, help="extra audit probability per task")
+    ap.add_argument("--audit", choices=["restart", "full"], default="restart",
+                    help="restart from the miner's stored solution (minutes) or re-compute in full (hours)")
+    ap.add_argument("--restart-cycles", type=int, default=RESTART_CYCLES, help="cycles of a restart audit")
     ap.add_argument("--window", type=int, default=10, help="challenge window, seconds (devnet)")
     ap.add_argument("--remote-timeout", type=int, default=8 * 3600)
     args = ap.parse_args()
@@ -299,7 +325,7 @@ def main():
         run_job(ledger, os.path.abspath(args.case), [int(x) for x in args.conditions.split(",")],
                 json.loads(args.adflow_options), local=args.local, lazy=args.lazy, remote=args.remote,
                 n_proc=args.np, reward=args.reward, audit_rate=args.audit_rate, remote_timeout=args.remote_timeout,
-                log_dir=log_dir)
+                log_dir=log_dir, audit=args.audit, restart_cycles=args.restart_cycles)
     finally:
         ledger.close()
     print(f"Logs: {log_dir}")

@@ -207,13 +207,17 @@ def compute_superwing(rpc, program, me, config, account, addr, t, args):
         print(f"  {tid}: shape {shape}, condition {ic} (M {t['params'][2]:.4f}, AoA {t['params'][3]:.3f}), "
               f"{options['nCycles']} cycles on {args.np} MPI processes...")
         res, note = sw.run_superwing(input_path, ic, options, f"{me.label}-shape{shape:04d}", args.np), ""
-    h = sw.result_hash(tid, res)
+        if res.get("status") != "ok":   # e.g. the machine restarted mid-run: try once more before giving up
+            print(f"  {tid}: failed ({res.get('code')}), computing again")
+            res = sw.run_superwing(input_path, ic, options, f"{me.label}-shape{shape:04d}", args.np)
     took = time.time() - t0
+    if res.get("status") != "ok":
+        # A failure is not a result: leave the task open, so the client can cancel and repost it
+        return f"failed twice ({res.get('code')}) in {took / 60:.1f} min; not submitted"
+    h = sw.publish_manifest(tid, res)   # the commitment, and the manifest a restart audit checks it with
     closed = submit(rpc, program, me, config, account, addr, t, sw.result_values(res), h)
     if closed:
         return f"computed in {took / 60:.1f} min, but {closed}"
-    if res.get("status") != "ok":
-        return f"failed ({res.get('code')}) after {took / 60:.1f} min; submitted the failure"
     return (f"CL {res['CL']:.5f} CD {res['CD']:.6f}{note}  computed in {took / 60:.1f} min, "
             f"submitted (hash {h[:10]})")
 
