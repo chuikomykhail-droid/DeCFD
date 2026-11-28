@@ -38,6 +38,9 @@ if ! cmp -s "$INPUT" "$WORK/input.orig.json" || [ ! -f "$WORK/wing_vol.cgns" ]; 
   cp "$INPUT" "$WORK/input.json"
   cp "$INPUT" "$WORK/input.orig.json"
 fi
+# One solve at a time per machine: two 3.5M-cell solves at once overflow a 16 GB laptop
+exec 9>/srv/decfd/.solve.lock
+flock 9
 touch "$WORK/.task_start"
 chown -R 1000:1000 "$WORK"           # the image runs as mdolabuser (uid 1000)
 docker run --rm -v "$WORK":/sim/cases/case -v "$STORE":/store:ro "$IMAGE" --np "$NP" --conditions "$IC" \
