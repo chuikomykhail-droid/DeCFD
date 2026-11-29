@@ -100,10 +100,17 @@ Two things had to be found first ([pilot/README.md](pilot/README.md)):
 **As network tasks.** A SuperWing job pins the container recipe (the base image by digest, the
 TU Munich scripts, our runner), the way an LBM job pins `worker.exe`. Each task carries the
 wing, the flight condition and the solver settings, and a hash over the case file. A RANS
-solve on MPI does not repeat bit for bit, so audits use a tolerance: the verifier re-computes
-the task and accepts lift within 0.001 and drag within 1 count. On chain it then confirms the
-miner's commitment, or submits its own and slashes the miner. The deployed program needed no
-change.
+solve on MPI does not repeat bit for bit, so audits use a tolerance: lift within 0.001 and drag
+within 1 count. On chain the verifier then confirms the miner's commitment, or submits its own
+and slashes the miner. The deployed program needed no change.
+
+**Restart audits.** Re-computing a task to check it would cost as much as computing it, about
+1.5 hours. So a miner also commits to its converged flow field (the 200 MB volume solution)
+and stores it by hash, with a manifest of its result. The verifier checks the manifest against
+the on-chain commitment and the file against the manifest, then restarts ADflow from that field
+on its own mesh for 30 cycles: about 3 minutes. A real solution starts with a low residual and
+with the claimed lift and drag, and stays there. A made-up result has no field behind it, and a
+run stopped early starts with a residual ten times too high.
 
 ```powershell
 docker build -t decfd-superwing pilot/superwing           # in WSL/Linux, once
@@ -113,7 +120,8 @@ python orchestrator_py/miner_node.py --name a --superwing  # each miner node
 ```
 
 `--ledger mock --local 2 --lazy 1` runs the same job in one process, with no chain, one honest
-miner and one that fakes its results.
+miner and one that fakes its results. `--audit full` re-computes audited tasks instead of
+restarting them; `miner_node.py --cheat-prob 1` and `--cheat-cycles 300` make a node cheat.
 
 ### Built during Dev3pack (27–29 November 2026)
 
@@ -123,8 +131,10 @@ the four-laptop devnet run and the dashboard. During the hackathon we built:
 - the SuperWing pilot: the case builder, the container, the runner, the comparison, and the
   runs. We had studied the dataset the week before; the pilot code was committed from the
   night of 26–27 November;
-- SuperWing tasks on the network: the pipeline and task hashes, tolerance audits, the miner
-  node's container mode, `superwing_job.py`;
+- SuperWing tasks on the network: the pipeline and task hashes, tolerance audits, restart
+  audits from the miner's committed flow field, the miner node's container mode,
+  `superwing_job.py`;
+- a live devnet job with an honest node and two cheating ones (see below);
 - a devnet fix for jobs that run for hours (a landed transaction was taken for dropped);
 - the [comparison page](https://chuikomykhail-droid.github.io/DeCFD/superwing/).
 
