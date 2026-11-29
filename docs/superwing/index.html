@@ -94,8 +94,8 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     <p class="lede">SuperWing is a public dataset of 3D transonic wings from the Thuerey group at TU Munich, computed on a
       160-core cluster. We recomputed one of its wings with the group's own pipeline (pyHyp mesh, ADflow RANS, 3.5 million
       cells) on a 16 GB laptop, and every flight condition came out as the cluster published it. The same computation now
-      runs as tasks on DeCFD: miners compute in a pinned container, a verifier re-runs a sample and checks it within a
-      tolerance, and a Solana program pays honest work and slashes fakes.</p>
+      runs as tasks on DeCFD: miners compute in a pinned container, a verifier checks a sample in minutes by restarting
+      the solver from the miner's own flow field, and a Solana program pays honest work and slashes fakes.</p>
   </header>
 
   <section class="tiles" id="tiles" aria-label="Key results"></section>
@@ -141,9 +141,10 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
       <div class="card"><h3>The task pins the case</h3><p>Each task carries the wing, the flight condition and the solver
         settings, plus a hash over the case file. A node rebuilds the hash from its own copy and refuses a case that
         differs from the posted one.</p></div>
-      <div class="card"><h3>Audits use a tolerance</h3><p>An MPI solve does not repeat bit for bit, so the verifier
-        re-computes a sample and accepts lift and drag within ±0.001 and ±1 count. On chain it then confirms the
-        miner's commitment, or submits its own and the miner loses half its stake.</p></div>
+      <div class="card"><h3>Audits restart from the miner's field</h3><p>Re-computing a task costs as much as computing
+        it. So a miner also commits to its flow field and stores it; the verifier restarts the solver from that field
+        for 30 cycles, about 3 minutes. A real solution starts converged, with the claimed lift and drag, and stays
+        there within ±0.001 and ±1 count. Otherwise the miner loses half its stake.</p></div>
     </div>
   </section>
 
@@ -306,14 +307,20 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     const nT = R.tasks.length, nM = Object.keys(R.miners).length;
     const nA = R.tasks.filter(t => t.audited).length, caught = R.tasks.filter(t => t.audit_ok === false);
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+    const restarts = R.tasks.filter(t => t.audit_kind === "restart" && t.restart_first);
+    const computeMin = 85;   // a 1,500-cycle task on this laptop (pilot measurements)
     document.getElementById("network-sub").innerHTML =
       `${plural(nT, "condition")} of shape ${Number(R.case.replace("shape", ""))} posted as tasks on Solana ${R.cluster} ` +
       `(<a href="${ex("address", R.config)}">network account</a>, program <a href="${ex("address", R.program_id)}">${R.program_id.slice(0, 8)}…</a>). ` +
       `${plural(nM, "miner node")} computed them in the pinned container (recipe hash ` +
-      `<span class="mono">${R.pipeline_hash.slice(0, 12)}…</span>). The verifier re-computed ${plural(nA, "task")}, at least one ` +
-      `per miner, picked by a seed whose hash was published before the tasks (<span class="mono">${R.audit_commitment.slice(0, 12)}…</span>). ` +
-      (caught.length ? `One node was set up to be lazy: it submitted made-up numbers without computing. The audit caught it, ` +
-        `and the program moved half its stake to the verifier and the treasury. ` : "") +
+      `<span class="mono">${R.pipeline_hash.slice(0, 12)}…</span>). The verifier checked ${plural(nA, "task")}, one ` +
+      `per miner, picked by a seed whose hash was published before the tasks (<span class="mono">${R.audit_commitment.slice(0, 12)}…</span>)` +
+      (restarts.length ? `, by restarting the solver from each miner's committed flow field for 30 cycles. A check takes about ` +
+        `${Math.min(...restarts.map(t => t.audit_minutes)).toFixed(0)} minutes, where computing a task takes ${computeMin}; the ` +
+        `verifier's first check of a wing also builds its own mesh, 15 minutes once. ` : ". ") +
+      (caught.length ? `Two nodes were set up to cheat: one submitted made-up numbers without computing, the other stopped ` +
+        `at 300 of the 1,500 cycles and claimed the full run. The audits caught both, and the program moved half of ` +
+        `each one's stake to the verifier and the treasury. ` : "") +
       `From the first task to the last payout took ${(span / 3600).toFixed(1)} h; ${R.paid} tokens were paid to miners and ${R.refund} ` +
       `returned to the client.`;
     const links = t => {
@@ -322,18 +329,24 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
         .filter(([, x]) => x && x.sig).map(([n, x]) => `<a href="${ex("tx", x.sig)}">${n}</a>`).join(" · ");
     };
     document.getElementById("task-table").innerHTML = `<table><thead><tr><th>Task</th><th>Condition</th><th>Miner</th>
-      <th class="num">Lift submitted</th><th class="num">Drag submitted</th><th class="num">Lift, verifier</th>
-      <th>Audit</th><th class="num">Lift, cluster</th><th>Transactions</th></tr></thead><tbody>` +
+      <th class="num">Lift</th><th class="num">Drag</th><th>Audit</th><th class="num">Lift, cluster</th>
+      <th>Transactions</th></tr></thead><tbody>` +
       R.tasks.map(t => {
         const e = byTask[t.task] || {};
-        const v = t.verifier_CL !== undefined ? { CL: t.verifier_CL } : ver[String(t.ic)];
-        const audit = !t.audited ? `<span class="badge plain">not sampled</span>` : t.audit_ok
-          ? `<span class="badge good">✓ within tolerance</span>` : `<span class="badge bad">✗ fake, miner slashed</span>`;
-        const lift = t.audit_ok === false ? "made up" : fmt(t.CL_cluster_area, 5);
-        const drag = t.audit_ok === false ? "made up" : t.CD_cluster_area.toFixed(6);
+        const why = t.audit_reason || "";
+        const kind = why.includes("no volume solution") ? "made up" : why.includes("not converged") ? "stopped early" : "rejected";
+        const first = t.restart_first;
+        const note = !t.audited ? "" : t.audit_ok
+          ? (first ? `restart: residual ${first.ResRho.toPrecision(2)}, ${t.audit_minutes} min` : `${t.audit_minutes || ""} min`)
+          : kind === "made up" ? "no flow field behind the numbers"
+          : first ? `field not converged: residual ${first.ResRho.toPrecision(3)} (limit 2)` : why;
+        const audit = (!t.audited ? `<span class="badge plain">not sampled</span>` : t.audit_ok
+          ? `<span class="badge good">✓ verified</span>` : `<span class="badge bad">✗ caught, miner slashed</span>`) +
+          (note ? `<div style="color:var(--text-2);font-size:12px;margin-top:3px">${note}</div>` : "");
+        const lift = t.audit_ok === false ? kind : fmt(t.CL_cluster_area, 5);
+        const drag = t.audit_ok === false ? "" : t.CD_cluster_area.toFixed(6);
         return `<tr><td class="mono">${t.task}</td><td>${label(C.find(c => c.ic === t.ic) || { ic: t.ic, M: 0, AoA: 0 })}</td>
-          <td>${t.miner}</td><td class="num">${lift}</td><td class="num">${drag}</td>
-          <td class="num">${v ? fmt(v.CL * R.area_scale, 5) : "–"}</td><td>${audit}</td>
+          <td>${t.miner}</td><td class="num">${lift}</td><td class="num">${drag}</td><td>${audit}</td>
           <td class="num">${t.ref_CL !== undefined ? fmt(t.ref_CL, 5) : "–"}</td><td>${links(t)}</td></tr>`;
       }).join("") + `</tbody></table>`;
     document.getElementById("miner-table").innerHTML = `<table><thead><tr><th>Miner</th><th class="num">Stake</th>

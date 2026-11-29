@@ -203,17 +203,29 @@ def compute_superwing(rpc, program, me, config, account, addr, t, args):
     t0 = time.time()
     if args.cheat_prob and r.random() < args.cheat_prob:
         res, note = sw.fake_result(tid, me.pubkey), " (faked)"
+    elif args.cheat_cycles:
+        # A subtler cheat: really solve, but stop early and claim the full run
+        print(f"  {tid}: shape {shape}, condition {ic}: {args.cheat_cycles} cycles instead of {options['nCycles']}...")
+        res = sw.run_superwing(input_path, ic, dict(options, nCycles=args.cheat_cycles),
+                               f"{me.label}-shape{shape:04d}", args.np)
+        if res.get("status") == "ok":
+            res["n_step"] = float(options["nCycles"])
+        note = f" (stopped at {args.cheat_cycles} cycles)"
     else:
         print(f"  {tid}: shape {shape}, condition {ic} (M {t['params'][2]:.4f}, AoA {t['params'][3]:.3f}), "
               f"{options['nCycles']} cycles on {args.np} MPI processes...")
         res, note = sw.run_superwing(input_path, ic, options, f"{me.label}-shape{shape:04d}", args.np), ""
-    h = sw.result_hash(tid, res)
+        if res.get("status") != "ok":   # e.g. the machine restarted mid-run: try once more before giving up
+            print(f"  {tid}: failed ({res.get('code')}), computing again")
+            res = sw.run_superwing(input_path, ic, options, f"{me.label}-shape{shape:04d}", args.np)
     took = time.time() - t0
+    if res.get("status") != "ok":
+        # A failure is not a result: leave the task open, so the client can cancel and repost it
+        return f"failed twice ({res.get('code')}) in {took / 60:.1f} min; not submitted"
+    h = sw.publish_manifest(tid, res)   # the commitment, and the manifest a restart audit checks it with
     closed = submit(rpc, program, me, config, account, addr, t, sw.result_values(res), h)
     if closed:
         return f"computed in {took / 60:.1f} min, but {closed}"
-    if res.get("status") != "ok":
-        return f"failed ({res.get('code')}) after {took / 60:.1f} min; submitted the failure"
     return (f"CL {res['CL']:.5f} CD {res['CD']:.6f}{note}  computed in {took / 60:.1f} min, "
             f"submitted (hash {h[:10]})")
 
@@ -251,6 +263,8 @@ def main():
     ap.add_argument("--stake", type=int, default=400, help="stake in tokens")
     ap.add_argument("--lamports-per-token", type=int, default=100_000)
     ap.add_argument("--cheat-prob", type=float, default=0.0, help="fake this share of results (to demo slashing)")
+    ap.add_argument("--cheat-cycles", type=int, default=0,
+                    help="SuperWing: stop every solve after this many cycles and claim the full run (to demo audits)")
     ap.add_argument("--poll", type=float, default=2.0, help="seconds between task polls")
     ap.add_argument("--skip-selftest", action="store_true")
     ap.add_argument("--superwing", action="store_true",
