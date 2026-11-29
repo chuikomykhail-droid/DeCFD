@@ -112,6 +112,21 @@ on its own mesh for 30 cycles: about 3 minutes. A real solution starts with a lo
 with the claimed lift and drag, and stays there. A made-up result has no field behind it, and a
 run stopped early starts with a residual ten times too high.
 
+**The live job** ([network on devnet](https://explorer.solana.com/address/EYhdsuQu8uDBkjgm86vG1h1HyVdDhbfAXngTTJJcU655?cluster=devnet)):
+four conditions of shape 0, three miner nodes on one laptop, each with its own wallet. One node
+was honest; one submitted made-up numbers; one stopped at 300 of the 1,500 cycles and claimed
+the full run. The verifier checked one task of each, picked by a committed seed:
+
+| Task | Miner | Audit | Result |
+|---|---|---|---|
+| condition 7 | honest | restart: residual 1.4, CL moved 1e-5 in 30 cycles | verified, paid |
+| condition 3 | made-up numbers | no flow field behind the commitment | [slashed](https://explorer.solana.com/tx/5jbtkcYW12xxtqZzQbFoxAboHaBuWtpAAVB2Qt4rBGh6fxQ2qXNgjkGGuGws44ywuam9y1FLcoU2ei4bSmuguNRM?cluster=devnet) half its stake |
+| condition 5 | stopped early | restart: residual 20.9, over the limit of 2 (2.9 min) | [slashed](https://explorer.solana.com/tx/EJgwktDBMpuD1ZkSHhCq3SSabnRzsR5z3NKcPg9AMsENnJwhRgq8XmWGjBua353FcyJjx8z6EL5fB9aHzWk2fLp?cluster=devnet) half its stake |
+| condition 1 | honest | not sampled | paid after the challenge window |
+
+The honest node's two results agree with the TU Munich cluster within the tolerance (lift
+1e-5 and 3e-4, drag 0.4 and 0.2 counts). It earned 200 tokens; the client got the other 200 back.
+
 ```powershell
 docker build -t decfd-superwing pilot/superwing           # in WSL/Linux, once
 python orchestrator_py/superwing_job.py --case pilot/superwing/cases/shape0000 --conditions 1,3,5 `

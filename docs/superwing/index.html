@@ -307,8 +307,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     const nT = R.tasks.length, nM = Object.keys(R.miners).length;
     const nA = R.tasks.filter(t => t.audited).length, caught = R.tasks.filter(t => t.audit_ok === false);
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-    const restarts = R.tasks.filter(t => t.audit_kind === "restart" && t.audit_minutes !== undefined);
-    const avgMin = restarts.length ? restarts.reduce((a, t) => a + t.audit_minutes, 0) / restarts.length : 0;
+    const restarts = R.tasks.filter(t => t.audit_kind === "restart" && t.restart_first);
     const computeMin = 85;   // a 1,500-cycle task on this laptop (pilot measurements)
     document.getElementById("network-sub").innerHTML =
       `${plural(nT, "condition")} of shape ${Number(R.case.replace("shape", ""))} posted as tasks on Solana ${R.cluster} ` +
@@ -316,8 +315,9 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
       `${plural(nM, "miner node")} computed them in the pinned container (recipe hash ` +
       `<span class="mono">${R.pipeline_hash.slice(0, 12)}…</span>). The verifier checked ${plural(nA, "task")}, one ` +
       `per miner, picked by a seed whose hash was published before the tasks (<span class="mono">${R.audit_commitment.slice(0, 12)}…</span>)` +
-      (restarts.length ? `, by restarting the solver from each miner's committed flow field: ${avgMin.toFixed(1)} minutes per ` +
-        `check on average, where computing a task took ${computeMin} minutes. ` : ". ") +
+      (restarts.length ? `, by restarting the solver from each miner's committed flow field for 30 cycles. A check takes about ` +
+        `${Math.min(...restarts.map(t => t.audit_minutes)).toFixed(0)} minutes, where computing a task takes ${computeMin}; the ` +
+        `verifier's first check of a wing also builds its own mesh, 15 minutes once. ` : ". ") +
       (caught.length ? `Two nodes were set up to cheat: one submitted made-up numbers without computing, the other stopped ` +
         `at 300 of the 1,500 cycles and claimed the full run. The audits caught both, and the program moved half of ` +
         `each one's stake to the verifier and the treasury. ` : "") +
