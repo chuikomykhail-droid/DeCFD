@@ -292,8 +292,8 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     `published geometry corresponds to <span class="mono">${P.rootadj_geometry}</span>, which we fitted to the published ` +
     `surface (to 5×10⁻⁸; <span class="mono">configs.dat</span> says ${P.rootadj_configs.toFixed(4)}). With the cluster's ` +
     `area, ${P.area_cluster.toFixed(4)} instead of ${P.area_ours.toFixed(4)}, everything matches. The offset differs from ` +
-    `wing to wing, so the dataset's lift and drag carry a per-shape scale of a few percent. We will confirm it on a second ` +
-    `wing before reporting it to the authors.`;
+    `wing to wing, so the dataset's lift and drag carry a per-shape scale of a few percent. A second wing confirms it: for ` +
+    `shape 1 the two areas predict a factor of 1.0318, and its lift and moment came out 1.0318 times the cluster's.`;
 
   // ---- network job
   if (data.network) {
