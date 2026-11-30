@@ -94,8 +94,9 @@ Two things had to be found first ([pilot/README.md](pilot/README.md)):
 - **Geometry.** The dataset's `configs.dat` gives the root geometry only approximately. A root
   adjustment fitted to the published surface reproduces it to 5×10⁻⁸.
 - **Reference area.** The cluster divided forces by a planform area 3.49% larger than the
-  published geometry's. All three coefficients carried the same factor; the forces agree. This
-  is worth reporting to the authors once a second wing confirms it.
+  published geometry's. All three coefficients carried the same factor; the forces agree. A
+  second wing confirms it: the areas predict a factor of 1.0318 for it, and its lift and
+  moment came out 1.0318 times the cluster's.
 
 **As network tasks.** A SuperWing job pins the container recipe (the base image by digest, the
 TU Munich scripts, our runner), the way an LBM job pins `worker.exe`. Each task carries the

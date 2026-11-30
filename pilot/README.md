@@ -75,7 +75,17 @@ Evidence, from condition 0 after 1,538 DADI cycles:
 
 All three coefficients carry the same factor, and that factor is exactly the area ratio. So the forces agree, and only the normalisation differs. `build_case.py` records the cluster's area in `reference.json` (`area_ref`), and `compare.py` puts our coefficients on it before comparing.
 
-The ratio depends on each shape's two `rootadj` values. So the published CL and CD carry a per-shape scale offset of a few percent relative to the geometry's own reference area. That is worth telling the authors once a second shape confirms it.
+The ratio depends on each shape's two `rootadj` values. So the published CL and CD carry a per-shape scale offset of a few percent relative to the geometry's own reference area.
+
+**Second wing.** For shape 1 the same two areas predict a factor of 1.0318 (sampled `rootadj` 0.747, fitted 0.372), against 1.0349 for shape 0. We ran its condition 4 (M = 0.772, AoA = 7.22°) for 3,000 DADI cycles:
+
+| | CL | CMz | CD |
+|---|---|---|---|
+| Ours / cluster's, cycle 3,000 | 1.0315 | 1.0315 | 1.0321 |
+| Ours / cluster's, mean of cycles 2,500–3,000 | 1.0318 | 1.0318 | 1.0315 |
+| Area with sampled `rootadj` / area with fitted `rootadj` | 1.0318 | 1.0318 | 1.0318 |
+
+The measured factor is the one predicted for shape 1, and shape 0's factor is ruled out. So the offset is confirmed on two wings, and it differs between them as the two `rootadj` values say it should.
 
 ## Files
 
@@ -155,10 +165,19 @@ The other conditions run with a 2,000-cycle cap instead of the authors' 3,000 to
 
 The whole shape took 17 hours on one laptop: a 15.5-minute mesh plus 16.9 hours of solver time, with a 5.9 GiB peak. `python pilot/superwing/compare.py pilot/superwing/runs/<run>` reproduces this table from the run's `result.json`.
 
+**Shape 1, condition 4** (M = 0.772, AoA = 7.22°; DADI, 12 MPI processes; ours on the cluster's reference area). The cluster's result: CL 0.22651, CD 0.012633, after 1,646 ANK steps. The mesh took 13.5 minutes. Its minimum cell quality is 0.3375, against the cluster's 0.3382, and its first-cell height equals the cluster's. We ran 2,000 cycles from scratch, then 1,000 more from the volume solution (`restartFile`):
+
+| Fine-grid cycles | Density residual | CL | ΔCL | CD | ΔCD, counts |
+|---|---|---|---|---|---|
+| 2,000 | 0.72 | 0.22676 | +0.00025 | 0.012561 | −0.72 |
+| **3,000 (final)** | **0.11** | **0.22646** | **−0.00006** | **0.012637** | **+0.04** |
+
+At 2,000 cycles the solution was inside the tolerance but still oscillating, with a period of about 200 cycles. Lift swung by ±0.15% and drag by up to 1.6 counts. By 3,000 cycles it had settled. Solver time was 2 h 52 min, with a 5.1 GiB peak.
+
 ## Open questions
 
-- The reference-area offset: confirm it on a second shape, then report it to the authors.
-- 2,000 DADI cycles left drag about 0.25 counts below the cluster on most conditions; condition 0, run to 3,000, was 0.07 above. Is a residual-based stop better than a fixed cap?
+- The reference-area offset is confirmed on shapes 0 and 1 (factors 1.0349 and 1.0318). Report it to the authors, and ask how `surface_area` was computed in the cluster runs.
+- 2,000 DADI cycles left drag about 0.25 counts below the cluster on most conditions of shape 0; condition 0, run to 3,000, was 0.07 above. Shape 1, condition 4 was still oscillating at 2,000 cycles (residual 0.72) and settled by 3,000 (0.11). Is a residual-based stop better than a fixed cap?
 - Result size per case. Surface output is small, but the volume solution needed for restart audits is hundreds of MB.
 - Which MDO Lab image tag the authors used. We pinned one; ask the authors.
 - The tip cap geometry (1.1e-3 off) and the mesh quality gap: pyHyp version or the tip template?
