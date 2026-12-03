@@ -71,7 +71,7 @@ pub mod decfd {
         require!(stake >= ctx.accounts.config.min_stake, DecfdError::StakeTooLow);
         token::transfer(
             CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.authority_token.to_account_info(),
                     to: ctx.accounts.stake_vault.to_account_info(),
@@ -107,7 +107,7 @@ pub mod decfd {
         require!(reward > 0 && budget >= reward, DecfdError::BadParams);
         token::transfer(
             CpiContext::new(
-                ctx.accounts.token_program.to_account_info(),
+                ctx.accounts.token_program.key(),
                 Transfer {
                     from: ctx.accounts.client_token.to_account_info(),
                     to: ctx.accounts.escrow.to_account_info(),
@@ -281,7 +281,7 @@ pub mod decfd {
         pay(&ctx.accounts.token_program, &ctx.accounts.escrow, &ctx.accounts.client_token,
             &job_info, seeds, refund)?;
         token::close_account(CpiContext::new_with_signer(
-            ctx.accounts.token_program.to_account_info(),
+            ctx.accounts.token_program.key(),
             CloseAccount {
                 account: ctx.accounts.escrow.to_account_info(),
                 destination: ctx.accounts.client.to_account_info(),
@@ -311,7 +311,7 @@ fn pay<'info>(
     }
     token::transfer(
         CpiContext::new_with_signer(
-            token_program.to_account_info(),
+            token_program.key(),
             Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: authority.clone() },
             &[seeds],
         ),

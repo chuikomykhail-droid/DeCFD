@@ -193,8 +193,8 @@ report (`report/` in the run folder) is built automatically at the end.
 
 ### On Solana devnet, with remote miners
 
-The program is already deployed; [solana/README.md](solana/README.md) shows how to deploy your
-own copy with Solana Playground. Payments are in an SPL token: USDC on mainnet, on devnet a
+The program is already deployed; [solana/README.md](solana/README.md) shows how to build it and
+deploy your own copy with the Agave CLI. Payments are in an SPL token: USDC on mainnet, on devnet a
 test token with USDC's 6 decimals whose mint authority is the client wallet. With a funded
 client wallet in `.keys/client.json`:
 
