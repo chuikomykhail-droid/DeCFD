@@ -30,7 +30,7 @@ strangers. DeCFD makes a fake result cost more than it earns:
 |---|---|
 | Physics worker: C++ lattice Boltzmann (D2Q9), validated on the cylinder benchmark | ✅ |
 | Optimizer: genetic algorithm with adaptive mutation | ✅ |
-| Solana program (Anchor): escrow, tasks, stakes, commitments, audits, slashing, payouts | ✅ deployed on devnet: [`5ChZDUU3…7cTXwrLrQPC`](https://explorer.solana.com/address/5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC?cluster=devnet) |
+| Solana program (Anchor): escrow, tasks, stakes, commitments, audits, slashing, payouts, all in USDC (an SPL token) | ✅ deployed on devnet: [`5ChZDUU3…7cTXwrLrQPC`](https://explorer.solana.com/address/5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC?cluster=devnet) |
 | Remote miner node: finds its tasks on chain, signs its own results | ✅ packaged for Windows machines without Python |
 | In-memory mock of the program, behind the same `Ledger` interface | ✅ for tests and offline runs |
 | Dashboard (live and replay), run report, tests | ✅ |
@@ -194,10 +194,13 @@ report (`report/` in the run folder) is built automatically at the end.
 ### On Solana devnet, with remote miners
 
 The program is already deployed; [solana/README.md](solana/README.md) shows how to deploy your
-own copy with Solana Playground. With a funded client wallet in `.keys/client.json`:
+own copy with Solana Playground. Payments are in an SPL token: USDC on mainnet, on devnet a
+test token with USDC's 6 decimals whose mint authority is the client wallet. With a funded
+client wallet in `.keys/client.json`:
 
 ```powershell
-python orchestrator_py/devnet.py status                    # program, wallets, balances
+python orchestrator_py/devnet.py mint                      # once: the devnet test token
+python orchestrator_py/devnet.py status                    # program, token, wallets, balances
 python orchestrator_py/package_miner.py --machines 4       # zip with miner.exe + funded node wallets
 # copy decfd-miner.zip to each machine, run start.bat there (it waits for a run), then:
 python orchestrator_py/app.py --ledger devnet --remote 4 --pop 12 --gen 10 --quiet-net
@@ -267,7 +270,7 @@ event-log format are in [architecture.md](architecture.md).
 - **Physics.** 2D, laminar, Reynolds number ≈ 180: the regime of insects and micro-drones, not of aircraft. Shapes are "optimal for this model", not real wings.
 - **Objective.** Maximizing lift/drag in 2D ignores induced drag. The network does not care what the fitness function is, so a client could ask for minimum drag at a fixed lift instead.
 - **RANS tasks.** A SuperWing condition takes about 1.5–2 hours on a 6-core laptop and needs about 6 GB; the authors' faster Newton-Krylov solver needs more than 16 GB. Case files travel with the repository and the image is built from the pinned recipe; a production network would fetch both by content hash.
-- **Network.** The program runs on devnet only, and there is a single trusted verifier. Bit-exact verification needs every miner to run the same binary; the job pins its hash, and nodes check their CPU with a self-test. Task accounts are not closed after payment, so their rent is not reclaimed yet.
+- **Network.** The program runs on devnet only, paying in a test token with USDC's decimals, and there is a single trusted verifier. Bit-exact verification needs every miner to run the same binary; the job pins its hash, and nodes check their CPU with a self-test. Task accounts are not closed after payment, so their rent is not reclaimed yet.
 
 ## Repository layout
 

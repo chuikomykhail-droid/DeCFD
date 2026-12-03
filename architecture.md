@@ -169,6 +169,13 @@ instruction. (The first mock paid a whole epoch in one loop, which a Solana tran
 cannot do; v1 settles task by task.) The mock conserves the token supply: wallets +
 treasury + stakes + escrows always equal the total airdropped, and the tests check it.
 
+On Solana the token is an SPL token fixed per network by `initialize`: USDC on mainnet, a
+test token with USDC's 6 decimals on devnet. Stakes, escrows and the treasury are token
+accounts owned by the program's PDAs (`"stake", miner`, `"escrow", job`, `"treasury", config`),
+so the program alone can move them; rewards, the verifier's share and refunds go to the
+wallets' associated token accounts. SOL only pays rent and fees. One orchestrator token is
+0.01 USDC, so the default 10-token reward is 0.10 USDC and a 400-token stake is 4 USDC.
+
 ### Epoch flow (one generation = one epoch)
 
 ```mermaid
@@ -206,7 +213,8 @@ sequenceDiagram
 ### Economics
 
 Defaults: reward 10 per task, stake 400, minimum stake 200, slash 50% of the stake, verifier
-share 50% of the slash, random audit rate 20%.
+share 50% of the slash, random audit rate 20%. In USDC (1 token = 0.01 USDC): reward 0.10,
+stake 4, minimum 2.
 
 A fake is caught with probability at least `verify_rate` (more if it becomes the leader,
 or if the miner was already caught this epoch). Faking is unprofitable when
@@ -342,8 +350,9 @@ at a fixed Cl over several operating points. Only the fitness function would cha
 network layer is independent of the objective.
 
 **Network.**
-- The program runs on devnet only. Task accounts are not closed after payment, so their rent
-  (≈ 0.003 SOL each) is not reclaimed yet.
+- The program runs on devnet only, with a test token in place of USDC. Task accounts are not
+  closed after payment, so their rent (≈ 0.003 SOL each) is not reclaimed yet; the job's
+  escrow token account is closed by `close_job`.
 - There is a single trusted verifier. It earns a share of slashed stake but no fee per audit.
 - The audit seed's hash is published in the run's log, not on chain. On chain, the sample
   could come from a blockhash after the result is submitted, or from a VRF oracle.

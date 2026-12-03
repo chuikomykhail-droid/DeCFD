@@ -48,7 +48,7 @@ venv/
 # Solana: local keypairs (private!) and Rust build output
 .keys/
 solana/**/target/
-solana/**/Cargo.lock
+# solana/programs/decfd/Cargo.lock is committed: it pins spl crates (see solana/README.md)
 
 # miner node logs
 network_logs/

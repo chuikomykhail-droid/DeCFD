@@ -4,11 +4,20 @@
 //! a client escrows a job budget, every simulation task reserves a reward, miners stake to
 //! join and commit to their results, a verifier re-runs a sample and slashes mismatches,
 //! and settled tasks pay the miner. Mirrors orchestrator_py/network/ledger.py.
+//!
+//! Money is an SPL token chosen when a network is created (USDC on mainnet; a test mint with
+//! the same 6 decimals on devnet). The program holds it in token accounts it controls:
+//!
+//! | Vault    | Seeds                 | Authority | Holds                         |
+//! |----------|-----------------------|-----------|-------------------------------|
+//! | treasury | "treasury", config    | config    | the treasury's share of slashes |
+//! | stake    | "stake", miner        | miner     | one miner's stake             |
+//! | escrow   | "escrow", job         | job       | one job's unspent budget      |
 use anchor_lang::prelude::*;
-use anchor_lang::system_program;
+use anchor_spl::token::{self, CloseAccount, Mint, Token, TokenAccount, Transfer};
 
 // Solana Playground replaces this with the program's own id on the first build.
-declare_id!("11111111111111111111111111111111");
+declare_id!("5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC");
 
 pub const MINER_ACTIVE: u8 = 0;
 pub const MINER_BANNED: u8 = 1;
@@ -29,7 +38,8 @@ pub const MAX_NAME_LEN: usize = 16;
 pub mod decfd {
     use super::*;
 
-    /// Create a network instance: who verifies, how much stake is required, how hard to slash.
+    /// Create a network instance: which token pays, who verifies, how much stake is required,
+    /// how hard to slash. Also opens the treasury's token account.
     pub fn initialize(
         ctx: Context<Initialize>,
         network_id: u64,
@@ -51,19 +61,21 @@ pub mod decfd {
         c.challenge_window = challenge_window;
         c.treasury = 0;
         c.bump = ctx.bumps.config;
+        c.mint = ctx.accounts.mint.key();
         Ok(())
     }
 
-    /// A miner joins the network by locking its stake in its miner account.
+    /// A miner joins the network by moving its stake into its own stake vault.
     pub fn register_miner(ctx: Context<RegisterMiner>, name: String, stake: u64) -> Result<()> {
         require!(name.len() <= MAX_NAME_LEN, DecfdError::NameTooLong);
         require!(stake >= ctx.accounts.config.min_stake, DecfdError::StakeTooLow);
-        system_program::transfer(
+        token::transfer(
             CpiContext::new(
-                ctx.accounts.system_program.to_account_info(),
-                system_program::Transfer {
-                    from: ctx.accounts.authority.to_account_info(),
-                    to: ctx.accounts.miner.to_account_info(),
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.authority_token.to_account_info(),
+                    to: ctx.accounts.stake_vault.to_account_info(),
+                    authority: ctx.accounts.authority.to_account_info(),
                 },
             ),
             stake,
@@ -93,12 +105,13 @@ pub mod decfd {
         avg: u32,
     ) -> Result<()> {
         require!(reward > 0 && budget >= reward, DecfdError::BadParams);
-        system_program::transfer(
+        token::transfer(
             CpiContext::new(
-                ctx.accounts.system_program.to_account_info(),
-                system_program::Transfer {
-                    from: ctx.accounts.client.to_account_info(),
-                    to: ctx.accounts.job.to_account_info(),
+                ctx.accounts.token_program.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.client_token.to_account_info(),
+                    to: ctx.accounts.escrow.to_account_info(),
+                    authority: ctx.accounts.client.to_account_info(),
                 },
             ),
             budget,
@@ -170,52 +183,76 @@ pub mod decfd {
         Ok(())
     }
 
-    /// The verifier re-ran the task. Match: verified. Mismatch: slash the miner, release the reward.
+    /// The verifier re-ran the task. Match: verified. Mismatch: slash the miner's stake (part to
+    /// the verifier, the rest to the treasury) and release the task's reward back to the job.
     pub fn resolve_challenge(ctx: Context<ResolveChallenge>, verifier_hash: [u8; 32]) -> Result<()> {
-        let t = &mut ctx.accounts.task;
-        require!(t.status == TASK_SUBMITTED, DecfdError::TaskNotSubmitted);
-        if verifier_hash == t.result_hash {
-            t.status = TASK_VERIFIED;
+        require!(ctx.accounts.task.status == TASK_SUBMITTED, DecfdError::TaskNotSubmitted);
+        if verifier_hash == ctx.accounts.task.result_hash {
+            ctx.accounts.task.status = TASK_VERIFIED;
             return Ok(());
         }
 
-        let c = &mut ctx.accounts.config;
-        let m = &mut ctx.accounts.miner;
-        let penalty = (m.stake as u128 * c.slash_bps as u128 / 10_000) as u64;
-        let to_verifier = (penalty as u128 * c.verifier_share_bps as u128 / 10_000) as u64;
+        let (slash_bps, share_bps, min_stake) = {
+            let c = &ctx.accounts.config;
+            (c.slash_bps, c.verifier_share_bps, c.min_stake)
+        };
+        let penalty = (ctx.accounts.miner.stake as u128 * slash_bps as u128 / 10_000) as u64;
+        let to_verifier = (penalty as u128 * share_bps as u128 / 10_000) as u64;
         let to_treasury = penalty - to_verifier;
-        move_lamports(&m.to_account_info(), &ctx.accounts.verifier.to_account_info(), to_verifier)?;
-        move_lamports(&m.to_account_info(), &c.to_account_info(), to_treasury)?;
 
+        // The stake vault belongs to the miner account, which signs with its seeds
+        let config_key = ctx.accounts.config.key();
+        let miner_wallet = ctx.accounts.task.miner;
+        let bump = [ctx.accounts.miner.bump];
+        let seeds: &[&[u8]] = &[b"miner", config_key.as_ref(), miner_wallet.as_ref(), &bump];
+        let vault_authority = ctx.accounts.miner.to_account_info();
+        pay(&ctx.accounts.token_program, &ctx.accounts.stake_vault, &ctx.accounts.verifier_token,
+            &vault_authority, seeds, to_verifier)?;
+        pay(&ctx.accounts.token_program, &ctx.accounts.stake_vault, &ctx.accounts.treasury,
+            &vault_authority, seeds, to_treasury)?;
+
+        let m = &mut ctx.accounts.miner;
         m.stake -= penalty;
         m.slashed += penalty;
         m.caught += 1;
-        if m.stake < c.min_stake {
+        if m.stake < min_stake {
             m.status = MINER_BANNED;
         }
+        let banned = m.status == MINER_BANNED;
+        let c = &mut ctx.accounts.config;
         c.treasury += to_treasury;
+        let reward = ctx.accounts.task.reward;
         let j = &mut ctx.accounts.job;
-        j.reserved = j.reserved.checked_sub(t.reward).ok_or(DecfdError::Overflow)?;
-        t.status = TASK_REJECTED;
-        msg!("slashed {} lamports ({} to the verifier), banned: {}", penalty, to_verifier,
-             m.status == MINER_BANNED);
+        j.reserved = j.reserved.checked_sub(reward).ok_or(DecfdError::Overflow)?;
+        ctx.accounts.task.status = TASK_REJECTED;
+        msg!("slashed {} token units ({} to the verifier), banned: {}", penalty, to_verifier, banned);
         Ok(())
     }
 
-    /// Pay a task: anyone may call it once the task is verified or its challenge window passed.
+    /// Pay a task from the job's escrow: anyone may call it once the task is verified or its
+    /// challenge window has passed.
     pub fn settle_task(ctx: Context<SettleTask>) -> Result<()> {
-        let t = &mut ctx.accounts.task;
         let now = Clock::get()?.unix_timestamp;
-        let window_over = t.status == TASK_SUBMITTED
-            && now >= t.submitted_at + ctx.accounts.config.challenge_window;
-        require!(t.status == TASK_VERIFIED || window_over, DecfdError::NotSettleable);
+        let (status, submitted_at, reward) = {
+            let t = &ctx.accounts.task;
+            (t.status, t.submitted_at, t.reward)
+        };
+        let window_over = status == TASK_SUBMITTED && now >= submitted_at + ctx.accounts.config.challenge_window;
+        require!(status == TASK_VERIFIED || window_over, DecfdError::NotSettleable);
+
+        let config_key = ctx.accounts.config.key();
+        let job_id = ctx.accounts.job.job_id.to_le_bytes();
+        let bump = [ctx.accounts.job.bump];
+        let seeds: &[&[u8]] = &[b"job", config_key.as_ref(), &job_id, &bump];
+        let job_info = ctx.accounts.job.to_account_info();
+        pay(&ctx.accounts.token_program, &ctx.accounts.escrow, &ctx.accounts.miner_token,
+            &job_info, seeds, reward)?;
 
         let j = &mut ctx.accounts.job;
-        move_lamports(&j.to_account_info(), &ctx.accounts.miner_wallet.to_account_info(), t.reward)?;
-        j.escrow = j.escrow.checked_sub(t.reward).ok_or(DecfdError::Overflow)?;
-        j.reserved = j.reserved.checked_sub(t.reward).ok_or(DecfdError::Overflow)?;
-        ctx.accounts.miner.earned += t.reward;
-        t.status = TASK_FINALIZED;
+        j.escrow = j.escrow.checked_sub(reward).ok_or(DecfdError::Overflow)?;
+        j.reserved = j.reserved.checked_sub(reward).ok_or(DecfdError::Overflow)?;
+        ctx.accounts.miner.earned += reward;
+        ctx.accounts.task.status = TASK_FINALIZED;
         Ok(())
     }
 
@@ -229,29 +266,57 @@ pub mod decfd {
         Ok(())
     }
 
-    /// End of the run: the unreserved escrow returns to the client.
+    /// End of the run: what is left in the escrow returns to the client, and the escrow account
+    /// is closed (its rent goes back to the client too).
     pub fn close_job(ctx: Context<CloseJob>) -> Result<()> {
+        require!(ctx.accounts.job.status == JOB_OPEN, DecfdError::JobNotOpen);
+        require!(ctx.accounts.job.reserved == 0, DecfdError::UnsettledTasks);
+
+        let config_key = ctx.accounts.job.config;
+        let job_id = ctx.accounts.job.job_id.to_le_bytes();
+        let bump = [ctx.accounts.job.bump];
+        let seeds: &[&[u8]] = &[b"job", config_key.as_ref(), &job_id, &bump];
+        let job_info = ctx.accounts.job.to_account_info();
+        let refund = ctx.accounts.escrow.amount;
+        pay(&ctx.accounts.token_program, &ctx.accounts.escrow, &ctx.accounts.client_token,
+            &job_info, seeds, refund)?;
+        token::close_account(CpiContext::new_with_signer(
+            ctx.accounts.token_program.to_account_info(),
+            CloseAccount {
+                account: ctx.accounts.escrow.to_account_info(),
+                destination: ctx.accounts.client.to_account_info(),
+                authority: job_info,
+            },
+            &[seeds],
+        ))?;
+
         let j = &mut ctx.accounts.job;
-        require!(j.status == JOB_OPEN, DecfdError::JobNotOpen);
-        require!(j.reserved == 0, DecfdError::UnsettledTasks);
-        let refund = j.escrow;
-        move_lamports(&j.to_account_info(), &ctx.accounts.client.to_account_info(), refund)?;
         j.escrow = 0;
         j.status = JOB_CLOSED;
         Ok(())
     }
 }
 
-/// Move lamports out of an account this program owns (miner stake, job escrow).
-fn move_lamports(from: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
+/// Move tokens out of a vault the program controls; `seeds` sign for the vault's authority.
+fn pay<'info>(
+    token_program: &Program<'info, Token>,
+    from: &Account<'info, TokenAccount>,
+    to: &Account<'info, TokenAccount>,
+    authority: &AccountInfo<'info>,
+    seeds: &[&[u8]],
+    amount: u64,
+) -> Result<()> {
     if amount == 0 {
         return Ok(());
     }
-    let from_balance = from.lamports();
-    let to_balance = to.lamports();
-    **from.try_borrow_mut_lamports()? = from_balance.checked_sub(amount).ok_or(DecfdError::Overflow)?;
-    **to.try_borrow_mut_lamports()? = to_balance.checked_add(amount).ok_or(DecfdError::Overflow)?;
-    Ok(())
+    token::transfer(
+        CpiContext::new_with_signer(
+            token_program.to_account_info(),
+            Transfer { from: from.to_account_info(), to: to.to_account_info(), authority: authority.clone() },
+            &[seeds],
+        ),
+        amount,
+    )
 }
 
 // ---------------------------------------------------------------------------------- accounts
@@ -268,6 +333,7 @@ pub struct Config {
     pub slash_bps: u16,
     pub verifier_share_bps: u16,
     pub bump: u8,
+    pub mint: Pubkey,         // the token everything is paid in (appended: earlier offsets unchanged)
 }
 
 #[account]
@@ -331,32 +397,53 @@ pub struct Initialize<'info> {
     #[account(init, payer = admin, space = 8 + Config::INIT_SPACE,
               seeds = [b"config", admin.key().as_ref(), &network_id.to_le_bytes()], bump)]
     pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
+    #[account(init, payer = admin, seeds = [b"treasury", config.key().as_ref()], bump,
+              token::mint = mint, token::authority = config)]
+    pub treasury: Account<'info, TokenAccount>,
     #[account(mut)]
     pub admin: Signer<'info>,
     pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
 pub struct RegisterMiner<'info> {
+    #[account(has_one = mint)]
     pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
     #[account(init, payer = authority, space = 8 + Miner::INIT_SPACE,
               seeds = [b"miner", config.key().as_ref(), authority.key().as_ref()], bump)]
     pub miner: Account<'info, Miner>,
+    #[account(init, payer = authority, seeds = [b"stake", miner.key().as_ref()], bump,
+              token::mint = mint, token::authority = miner)]
+    pub stake_vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = mint, token::authority = authority)]
+    pub authority_token: Account<'info, TokenAccount>,
     #[account(mut)]
     pub authority: Signer<'info>,
     pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
 #[instruction(job_id: u64)]
 pub struct CreateJob<'info> {
+    #[account(has_one = mint)]
     pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
     #[account(init, payer = client, space = 8 + Job::INIT_SPACE,
               seeds = [b"job", config.key().as_ref(), &job_id.to_le_bytes()], bump)]
     pub job: Account<'info, Job>,
+    #[account(init, payer = client, seeds = [b"escrow", job.key().as_ref()], bump,
+              token::mint = mint, token::authority = job)]
+    pub escrow: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = mint, token::authority = client)]
+    pub client_token: Account<'info, TokenAccount>,
     #[account(mut)]
     pub client: Signer<'info>,
     pub system_program: Program<'info, System>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
@@ -395,8 +482,15 @@ pub struct ResolveChallenge<'info> {
     pub task: Account<'info, Task>,
     #[account(mut, seeds = [b"miner", config.key().as_ref(), task.miner.as_ref()], bump = miner.bump)]
     pub miner: Account<'info, Miner>,
+    #[account(mut, seeds = [b"stake", miner.key().as_ref()], bump)]
+    pub stake_vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = config.mint, token::authority = verifier)]
+    pub verifier_token: Account<'info, TokenAccount>,
+    #[account(mut, seeds = [b"treasury", config.key().as_ref()], bump)]
+    pub treasury: Account<'info, TokenAccount>,
     #[account(mut)]
     pub verifier: Signer<'info>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
@@ -408,10 +502,13 @@ pub struct SettleTask<'info> {
     pub task: Account<'info, Task>,
     #[account(mut, seeds = [b"miner", config.key().as_ref(), task.miner.as_ref()], bump = miner.bump)]
     pub miner: Account<'info, Miner>,
-    /// CHECK: only receives the reward; must be the wallet that submitted the task.
-    #[account(mut, address = task.miner)]
-    pub miner_wallet: UncheckedAccount<'info>,
+    #[account(mut, seeds = [b"escrow", job.key().as_ref()], bump)]
+    pub escrow: Account<'info, TokenAccount>,
+    /// The reward goes to a token account of the wallet that submitted the task.
+    #[account(mut, token::mint = config.mint, token::authority = task.miner)]
+    pub miner_token: Account<'info, TokenAccount>,
     pub cranker: Signer<'info>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[derive(Accounts)]
@@ -427,8 +524,13 @@ pub struct CancelTask<'info> {
 pub struct CloseJob<'info> {
     #[account(mut, has_one = client)]
     pub job: Account<'info, Job>,
+    #[account(mut, seeds = [b"escrow", job.key().as_ref()], bump)]
+    pub escrow: Account<'info, TokenAccount>,
+    #[account(mut, token::mint = escrow.mint, token::authority = client)]
+    pub client_token: Account<'info, TokenAccount>,
     #[account(mut)]
     pub client: Signer<'info>,
+    pub token_program: Program<'info, Token>,
 }
 
 #[error_code]

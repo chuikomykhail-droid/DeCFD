@@ -1,9 +1,9 @@
 """Build a self-contained miner package for Windows machines without Python.
 
-    python orchestrator_py/package_miner.py --machines 4 --fund 0.05
+    python orchestrator_py/package_miner.py --machines 4 --fund 0.02 --tokens 400
 
 Creates one devnet wallet per machine (keys node-laptop1..N in .keys/), funds each from the
-client wallet, freezes miner_node.py with PyInstaller and assembles a folder + zip:
+client wallet (SOL for rent and fees, test tokens for the stake), freezes miner_node.py with PyInstaller and assembles a folder + zip:
 
     decfd-miner/
       start.bat          double-click, type the machine number
@@ -21,12 +21,8 @@ import shutil
 import subprocess
 import sys
 
-from solders.message import Message
-from solders.pubkey import Pubkey
-from solders.system_program import TransferParams, transfer
-from solders.transaction import Transaction
-
-from network.solana_ledger import DEPLOYMENT, SolanaWallet, load_deployment, load_keypair
+from devnet import fund_wallet
+from network.solana_ledger import DEPLOYMENT, UNITS_PER_TOKEN, SolanaWallet, load_deployment, load_keypair
 from network.solana_rpc import RpcClient
 from worker_runner import WORKER_PATH
 
@@ -65,27 +61,17 @@ def find_vcomp():
     return sorted(hits)[-1]
 
 
-def fund(rpc, client, pubkey, sol):
-    have = rpc.balance(pubkey)
-    want = int(sol * 1e9)
-    if have >= want:
-        return have
-    ix = transfer(TransferParams(from_pubkey=client.keypair.pubkey(), to_pubkey=Pubkey.from_string(pubkey),
-                                 lamports=want - have))
-    bh = rpc.latest_blockhash()
-    tx = Transaction([client.keypair], Message.new_with_blockhash([ix], client.keypair.pubkey(), bh), bh)
-    rpc.wait([rpc.send(bytes(tx))])
-    return rpc.balance(pubkey)
-
-
 def main():
     ap = argparse.ArgumentParser(description="Build the DeCFD miner package")
     ap.add_argument("--machines", type=int, default=4)
-    ap.add_argument("--fund", type=float, default=0.05, help="SOL per machine wallet")
+    ap.add_argument("--fund", type=float, default=0.02, help="SOL per machine wallet (rent and fees)")
+    ap.add_argument("--tokens", type=float, default=400, help="tokens per machine wallet (its stake)")
     ap.add_argument("--out", default=os.path.join(os.path.dirname(ROOT), "decfd-miner"))
     args = ap.parse_args()
 
     dep = load_deployment()
+    if not dep.get("mint"):
+        sys.exit("No token in the deployment yet: python orchestrator_py/devnet.py mint")
     rpc = RpcClient(dep["rpc"])
     client = SolanaWallet(load_keypair("client", create=False), "client")
     selftest = os.path.join(os.path.dirname(DEPLOYMENT), "selftest.json")
@@ -96,8 +82,8 @@ def main():
     names = [f"laptop{i}" for i in range(1, args.machines + 1)]
     for name in names:
         kp = load_keypair(f"node-{name}")
-        bal = fund(rpc, client, str(kp.pubkey()), args.fund)
-        print(f"  {name}: {kp.pubkey()}  {bal / 1e9:.4f} SOL")
+        sol, units = fund_wallet(rpc, client.keypair, kp.pubkey(), args.fund, args.tokens, dep["mint"])
+        print(f"  {name}: {kp.pubkey()}  {sol / 1e9:.4f} SOL, {units / UNITS_PER_TOKEN:g} tokens")
 
     print("Freezing miner_node.py with PyInstaller...")
     build = os.path.join(os.path.dirname(ROOT), "decfd-miner-build")
