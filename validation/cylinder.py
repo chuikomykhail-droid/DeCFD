@@ -23,16 +23,15 @@ import os
 import subprocess
 import sys
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
-
-plt.rcParams.update({"font.family": "serif", "font.serif": ["STIXGeneral", "DejaVu Serif"],
-                     "mathtext.fontset": "stix"})   # the same type as the run report
+from matplotlib.ticker import AutoMinorLocator
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "orchestrator_py"))
+from plot_style import BAND, INK, INK_2, NAVY, PAPER, SIGNED_CMAP, TERRA  # noqa: E402  (also sets the style)
+
 RUNS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runs")
 OUT = os.path.join(ROOT, "docs", "validation")
 EXE = ".exe" if os.name == "nt" else ""
@@ -63,9 +62,10 @@ SOURCES = [
     "Williamson 1996 (experiment, review): St = 0.164 at Re = 100",
 ]
 
-BLUE, ORANGE, INK, GRID = "#2a78d6", "#eb6834", "#52514e", "#e5e4df"
-VORT_CMAP = LinearSegmentedColormap.from_list(
-    "vort", ["#0d366b", "#3987e5", "#f0efec", "#e34948", "#8a1f1f"])
+VORT_CMAP = SIGNED_CMAP
+# Streamwise velocity: reversed flow (the recirculation bubble) in blue, forward flow in warm greys
+UX_CMAP = LinearSegmentedColormap.from_list(
+    "ux", [(0.0, "#1f3b5a"), (0.25, "#7f9bb8"), (0.5, "#faf8f3"), (0.75, "#f1ede5"), (1.0, "#dbd3c3")])
 
 
 def case_name(D, Re):
@@ -192,18 +192,15 @@ def verdict(value, lo, hi):
 
 
 # ---------------------------------------------------------------------------------- figures
-def style(ax):
-    ax.grid(True, color=GRID, linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
+def body(ax, x=0.0, y=0.0):
+    ax.add_patch(plt.Circle((x, y), 0.5, facecolor=PAPER, edgecolor=INK, linewidth=0.7, zorder=3))
 
 
 def fig_wakes(results):
     """Steady wakes at Re = 20 and 40 (finest grid): streamlines over the streamwise velocity."""
     D = max(r["D"] for r in results if r["Re"] == 40)
-    fig, axs = plt.subplots(1, 2, figsize=(12, 3.6))
-    for ax, Re in zip(axs, (20, 40)):
+    fig, axs = plt.subplots(1, 2, figsize=(11, 3.3))
+    for ax, Re, tag in zip(axs, (20, 40), "ab"):
         d = os.path.join(RUNS, case_name(D, Re))
         ux = np.loadtxt(os.path.join(d, "ux.csv"), delimiter=",")[::-1]   # bottom-up rows
         uy = np.loadtxt(os.path.join(d, "uy.csv"), delimiter=",")[::-1]
@@ -213,44 +210,66 @@ def fig_wakes(results):
         y0, y1 = int(yc - 1.5 * D), int(yc + 1.5 * D)
         X, Y = np.meshgrid((np.arange(x0, x1) - xc) / D, (np.arange(y0, y1) - yc) / D)
         sub_u, sub_v = ux[y0:y1, x0:x1], uy[y0:y1, x0:x1]
-        # Zero (white) splits forward flow from the recirculation bubble (blue)
-        im = ax.pcolormesh(X, Y, sub_u / U_CASE[Re], cmap=VORT_CMAP, shading="auto",
-                           norm=TwoSlopeNorm(vcenter=0.0, vmin=-0.3, vmax=1.3))
-        ax.streamplot(X, Y, sub_u, sub_v, color=INK, linewidth=0.6, density=1.4, arrowsize=0.6)
-        ax.add_patch(plt.Circle((0, 0), 0.5, color="#b4b2a9", zorder=3))
+        im = ax.pcolormesh(X, Y, sub_u / U_CASE[Re], cmap=UX_CMAP, shading="auto", rasterized=True,
+                           norm=TwoSlopeNorm(vcenter=0.0, vmin=-0.2, vmax=1.3))
+        ax.streamplot(X, Y, sub_u, sub_v, color=INK_2, linewidth=0.45, density=1.3, arrowsize=0.5,
+                      arrowstyle="-|>")
+        body(ax)
         r = next(r for r in results if r["D"] == D and r["Re"] == Re)
-        ax.plot([0.5, 0.5 + r["lr"]], [0, 0], color=ORANGE, linewidth=2.5, zorder=4)
-        ax.set_title(f"Re = {Re}: recirculation length Lr/D = {r['lr']:.2f}")
+        ax.plot([0.5, 0.5 + r["lr"]], [0, 0], color=TERRA, linewidth=1.8, zorder=4, solid_capstyle="butt")
+        ax.annotate(f"$L_r/D = {r['lr']:.2f}$", (0.5 + r["lr"], 0), xytext=(4, -10), textcoords="offset points",
+                    ha="left", va="top", color=TERRA, fontsize=10,
+                    bbox=dict(facecolor=PAPER, edgecolor="none", pad=1.0, alpha=0.85))
+        ax.set_title(f"({tag})  $Re = {Re}$", loc="left", fontsize=10.5)
         ax.set_aspect("equal")
-        ax.set_xlabel("x / D")
-        ax.set_ylabel("y / D")
-    fig.colorbar(im, ax=axs, label="u_x / U", shrink=0.9)
+        ax.set_xlabel("$x/D$")
+        ax.set_ylabel("$y/D$")
+        ax.xaxis.set_minor_locator(AutoMinorLocator())
+        ax.yaxis.set_minor_locator(AutoMinorLocator())
+    cb = fig.colorbar(im, ax=axs, shrink=0.85, pad=0.015, fraction=0.02)
+    cb.set_label(r"$u_x/U_\infty$")
+    cb.set_ticks([-0.2, 0, 0.5, 1.0])
+    cb.outline.set_linewidth(0.6)
+    cb.ax.tick_params(direction="in", length=3, width=0.5)
+    cb.ax.minorticks_off()
     path = os.path.join(OUT, "steady_wakes.png")
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path)
     plt.close(fig)
     return path
 
 
 def fig_shedding(results):
-    """Lift and drag history at Re = 100 (finest grid)."""
+    """Lift and drag history at Re = 100 (finest grid), against the published ranges."""
     D = max(r["D"] for r in results if r["Re"] == 100)
+    r = next(r for r in results if r["D"] == D and r["Re"] == 100)
     d = os.path.join(RUNS, case_name(D, 100))
     h = np.loadtxt(os.path.join(d, "history.csv"), delimiter=",", skiprows=1)
     U = U_CASE[100]
     q = 0.5 * U * U * D
     t = h[:, 0] * U / D
     last = t > t[-1] - 30                                  # last 30 convective times
-    fig, axs = plt.subplots(2, 1, figsize=(10, 5), sharex=True)
-    axs[0].plot(t[last], h[last, 2] / q, color=BLUE, linewidth=2)
-    axs[0].set_ylabel("Cl")
-    axs[0].set_title("Re = 100: periodic vortex shedding")
-    axs[1].plot(t[last], h[last, 1] / q, color=BLUE, linewidth=2)
-    axs[1].set_ylabel("Cd")
-    axs[1].set_xlabel("time  t·U / D")
+    ref = REFERENCE[100]
+    fig, axs = plt.subplots(2, 1, figsize=(8, 4.6), sharex=True)
+    lo, hi = ref["cl_amp"]
+    for sign in (1, -1):
+        axs[0].axhspan(sign * lo, sign * hi, color=BAND, linewidth=0, zorder=0)
+    axs[0].plot(t[last], h[last, 2] / q, color=NAVY, linewidth=1.0)
+    axs[0].set_ylabel("$C_L$")
+    axs[0].set_title(f"(a)  lift,  $St = {r['st']:.3f}$", loc="left", fontsize=10.5)
+    axs[1].axhspan(*ref["cd"], color=BAND, linewidth=0, zorder=0)
+    axs[1].plot(t[last], h[last, 1] / q, color=NAVY, linewidth=1.0)
+    axs[1].set_ylabel("$C_D$")
+    axs[1].set_title(r"(b)  drag,  $\overline{C_D} = " + f"{r['cd']:.2f}$", loc="left", fontsize=10.5)
+    axs[1].set_xlabel(r"$tU_\infty/D$")
+    axs[1].set_ylim(ref["cd"][0] - 0.02, ref["cd"][1] + 0.02)
+    axs[1].text(0.995, 0.03, "shaded: published range for an unbounded cylinder", transform=axs[1].transAxes,
+                ha="right", va="bottom", color=INK_2, fontsize=9)
     for ax in axs:
-        style(ax)
+        ax.xaxis.set_minor_locator(AutoMinorLocator())
+        ax.yaxis.set_minor_locator(AutoMinorLocator())
+    fig.tight_layout(h_pad=0.8)
     path = os.path.join(OUT, "shedding_history.png")
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path)
     plt.close(fig)
     return path
 
@@ -260,17 +279,19 @@ def fig_vortex_street(results):
     w = np.loadtxt(os.path.join(RUNS, case_name(D, 100), "vort.csv"), delimiter=",")
     ny, nx = w.shape
     lim = 2 * U_CASE[100] / D
-    fig, ax = plt.subplots(figsize=(12, 4))
-    ax.imshow(w, cmap=VORT_CMAP, vmin=-lim, vmax=lim, origin="upper",
+    fig, ax = plt.subplots(figsize=(11, 3.6))
+    ax.imshow(w, cmap=VORT_CMAP, vmin=-lim, vmax=lim, origin="upper", interpolation="bilinear",
               extent=[-0.3 * nx / D, 0.7 * nx / D, -ny / 2 / D, ny / 2 / D])
-    ax.add_patch(plt.Circle((0, 0.025), 0.5, color="#b4b2a9"))
+    body(ax, 0, 0.025)
     ax.set_xlim(-3, 30)
     ax.set_ylim(-5, 5)
-    ax.set_xlabel("x / D")
-    ax.set_ylabel("y / D")
-    ax.set_title("Re = 100: von Kármán vortex street (vorticity)")
+    ax.set_xlabel("$x/D$")
+    ax.set_ylabel("$y/D$")
+    ax.xaxis.set_minor_locator(AutoMinorLocator())
+    ax.yaxis.set_minor_locator(AutoMinorLocator())
+    ax.set_title(r"vorticity $\omega_z$ behind the cylinder,  $Re = 100$", loc="left", fontsize=10.5)
     path = os.path.join(OUT, "vortex_street.png")
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path)
     plt.close(fig)
     return path
 
@@ -343,7 +364,7 @@ def write_report(results, figures):
     lines += [f"- {s}" for s in SOURCES]
     lines += ["", "## Figures", ""]
     titles = {
-        "steady_wakes.png": "Steady wakes: streamlines and recirculation length (orange)",
+        "steady_wakes.png": "Steady wakes: streamlines and recirculation length (terracotta line)",
         "shedding_history.png": "Lift and drag history at Re = 100",
         "vortex_street.png": "Vortex street at Re = 100",
         "vortex_street.gif": "Vortex street at Re = 100, two shedding periods",
@@ -370,14 +391,16 @@ def write_report(results, figures):
 
 
 def main():
+    global TIME_SCALE, RUNS
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--d", type=int, nargs="+", default=[20, 40], choices=[20, 40], help="resolutions to run")
     ap.add_argument("--re", type=int, nargs="+", default=list(REYNOLDS), choices=REYNOLDS, help="cases to run")
     ap.add_argument("--report", action="store_true", help="re-analyse saved runs, no simulation")
+    ap.add_argument("--runs", default=RUNS, help="folder with the case runs (default: validation/runs)")
     ap.add_argument("--scale", type=float, default=1.0, help=argparse.SUPPRESS)
     args = ap.parse_args()
-    global TIME_SCALE
     TIME_SCALE = args.scale
+    RUNS = args.runs
     os.makedirs(OUT, exist_ok=True)
 
     if not args.report:

@@ -5,61 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SuperWing on DeCFD</title>
 <meta name="description" content="TU Munich SuperWing wings recomputed with the authors' RANS pipeline on a laptop and on the DeCFD Solana compute network, checked against the published cluster results.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400..700;1,8..60,400&display=swap">
 <style>
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman"), url("../fonts/lmroman10-regular.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: italic; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman Italic"), url("../fonts/lmroman10-italic.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 700; font-display: swap;
+  src: local("Latin Modern Roman Bold"), url("../fonts/lmroman10-bold.otf") format("opentype"); }
 :root {
   color-scheme: light;
-  --bg: #f4f3ef; --surface: #fcfcfb; --surface-2: #f0efec; --border: #e2e1dc;
-  --text: #0b0b0b; --text-2: #52514e; --muted: #75746f;
-  --series: #2a78d6; --band: #e7e6e1; --zero: #a9a8a2; --grid: #e5e4df;
-  --good: #0f7a2e; --good-bg: #e3f3e7; --bad: #c93a39; --bad-bg: #fbe9e8;
-  --link: #1c5cab;
-  --font: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --border: #e4e0d6;
+  --text: #1b1b1b; --text-2: #5a554d; --muted: #857f74;
+  --series: #1f3b5a; --band: #efece5; --zero: #9b958a; --grid: #ece9e2;
+  --good: #4d5e22; --good-bg: #eef0e2; --bad: #9e1b32; --bad-bg: #f6e6e8;
+  --link: #1f3b5a;
+  --font: "Latin Modern Roman", "CMU Serif", "Times New Roman", Times, serif;
   --mono: ui-monospace, Consolas, "SF Mono", monospace;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #111110; --surface: #1a1a19; --surface-2: #232321; --border: #2f2f2c;
-    --text: #f0efec; --text-2: #c3c2b7; --muted: #9a998f;
-    --series: #3987e5; --band: #2a2a28; --zero: #5f5e58; --grid: #2b2b29;
-    --good: #4cbb6c; --good-bg: #1d3324; --bad: #e66767; --bad-bg: #3a1f1f;
-    --link: #86b6ef;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111110; --surface: #1a1a19; --surface-2: #232321; --border: #2f2f2c;
-  --text: #f0efec; --text-2: #c3c2b7; --muted: #9a998f;
-  --series: #3987e5; --band: #2a2a28; --zero: #5f5e58; --grid: #2b2b29;
-  --good: #4cbb6c; --good-bg: #1d3324; --bad: #e66767; --bad-bg: #3a1f1f;
-  --link: #86b6ef;
-}
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--font); }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 var(--font); }
 a { color: var(--link); }
 .page { max-width: 1040px; margin: 0 auto; padding: 40px 16px 64px; }
 .kicker { color: var(--text-2); font-size: 14px; letter-spacing: .02em; margin: 0 0 8px; }
-h1 { font-size: clamp(28px, 5vw, 40px); line-height: 1.15; margin: 0 0 16px; font-weight: 650; }
-h2 { font-size: 24px; line-height: 1.25; margin: 0 0 8px; font-weight: 650; }
-h3 { font-size: 16px; margin: 0 0 4px; font-weight: 600; }
+h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; margin: 0 0 16px; font-weight: 400; }
+h2 { font-size: 25px; line-height: 1.25; margin: 0 0 8px; font-weight: 400; }
+h3 { font-size: 17px; margin: 0 0 4px; font-weight: 700; }
 .lede { font-size: 18px; color: var(--text-2); max-width: 760px; margin: 0; }
 section { margin-top: 48px; }
 .sub { color: var(--text-2); max-width: 760px; margin: 0 0 20px; }
 .num, td.num, .mono { font-variant-numeric: tabular-nums; }
 .mono { font-family: var(--mono); font-size: 13px; }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 32px; }
-.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
-.tile .v { font-size: 30px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 16px; }
+.tile .v { font-size: 32px; font-weight: 400; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tile .l { color: var(--text-2); font-size: 14px; margin-top: 6px; }
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 16px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.chart-title { font-size: 15px; font-weight: 600; margin: 0 0 2px; }
+.chart-title { font-size: 16px; font-weight: 700; margin: 0 0 2px; }
 .chart-note { color: var(--text-2); font-size: 13px; margin: 0 0 8px; }
 svg { display: block; width: 100%; height: auto; overflow: visible; }
-svg text { font-family: var(--font); fill: var(--text-2); font-size: 12px; }
+svg text { font-family: var(--font); fill: var(--text-2); font-size: 13px; }
 .multiples { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .multiples .card { padding: 12px; }
 .table-wrap { overflow-x: auto; margin-top: 12px; }
@@ -75,7 +60,7 @@ details summary { cursor: pointer; color: var(--text-2); font-size: 14px; }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .steps p { margin: 0; color: var(--text-2); font-size: 15px; }
 .tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.4;
+  border: 1px solid var(--border); border-radius: 3px; padding: 8px 10px; font-size: 13px; line-height: 1.4;
   box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; font-variant-numeric: tabular-nums; max-width: 260px; }
 .tip b { font-weight: 600; }
 footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1px solid var(--border); padding-top: 16px; }
@@ -203,7 +188,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
       "aria-label": `${unit} difference per condition, all inside the tolerance band` });
     const lim = tol * 1.25;
     const x = v => left + (v + lim) / (2 * lim) * (W - left - right);
-    el("rect", { x: x(-tol), y: top, width: x(tol) - x(-tol), height: rowH * C.length, fill: "var(--band)", rx: 4 }, svg);
+    el("rect", { x: x(-tol), y: top, width: x(tol) - x(-tol), height: rowH * C.length, fill: "var(--band)" }, svg);
     el("line", { x1: x(0), x2: x(0), y1: top, y2: top + rowH * C.length, stroke: "var(--zero)", "stroke-width": 1 }, svg);
     [-tol, 0, tol].forEach(t => {
       const tx = el("text", { x: x(t), y: H - 10, "text-anchor": "middle" }, svg);
@@ -214,7 +199,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
       const t = el("text", { x: left - 10, y: cy + 4, "text-anchor": "end" }, svg);
       t.textContent = label(c);
       el("line", { x1: x(-lim), x2: x(lim), y1: cy, y2: cy, stroke: "var(--grid)", "stroke-width": 1 }, svg);
-      el("circle", { cx: x(v), cy, r: 5, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2 }, svg);
+      el("circle", { cx: x(v), cy, r: 4, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 1.5 }, svg);
       const hit = el("rect", { x: left, y: cy - rowH / 2, width: W - left - right, height: rowH, fill: "transparent" }, svg);
       const html = `<b>Condition ${c.ic}</b> · M ${c.M.toFixed(4)}, AoA ${c.AoA.toFixed(2)}°<br>` +
         (key === "dCL" ? `Lift: ours ${fmt(c.CL, 5)}, cluster ${fmt(c.ref_CL, 5)}<br>Difference ${sgn(c.dCL, 5)}`
@@ -262,7 +247,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
       tx.textContent = v === 0 ? "0" : `${v / 1000}k`;
     });
     const pts = c.history.map(p => `${x(p[0]).toFixed(1)},${y(p[1] - c.ref_CL).toFixed(1)}`).join(" ");
-    el("polyline", { points: pts, fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round",
+    el("polyline", { points: pts, fill: "none", stroke: "var(--series)", "stroke-width": 1.3, "stroke-linejoin": "round",
       "clip-path": `url(#${clipId})` }, svg);
     const cross = el("line", { y1: t, y2: H - b, stroke: "var(--text-2)", "stroke-width": 1, opacity: 0 }, svg);
     const dot = el("circle", { r: 4, fill: "var(--series)", stroke: "var(--surface)", "stroke-width": 2, opacity: 0 }, svg);
