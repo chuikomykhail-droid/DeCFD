@@ -283,6 +283,11 @@ streamlines around the generation-0 and final winners), `genes.png` (each design
 parameter over time), `network.png` (tasks, audits and fraud per epoch; earnings and stakes
 per miner), `evolution.gif` (the flow-field frames), `startup.gif` (vorticity as the flow
 starts around the final shape, from a dedicated run with snapshots) and `summary.json`.
+`report.py --frames` redraws the per-generation frames from the saved fields. Every figure
+(the report, the cylinder validation, `pilot/superwing/figures.py`) uses one style,
+`plot_style.py`: Latin Modern type (the TeX typeface, in `docs/fonts`), a white page, thin
+axes with inward ticks and a muted palette; the dashboard and the SuperWing page use the same
+type and colours.
 
 **Dashboard** (`dashboard/`, no build step): KPIs, the flow field of any generation with a
 player, the convergence chart, a timeline of the network (one row per miner, one bar per
@@ -380,3 +385,23 @@ sign their own submissions (the demo run used four laptops).
    withdraw their stake after a delay.
 2. Client-defined objectives: minimum Cd at fixed Cl, several angles of attack, geometry constraints.
 3. A verifier fee per audit and a decentralized verifier set.
+
+## 9. Options of app.py
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--pop` | 4 | shapes per generation |
+| `--gen` | 3 | generations (= network epochs) |
+| `--miners` | 4 | local miners (threads of the coordinator) |
+| `--cheaters` | 1 | how many of them are lazy |
+| `--cheat-prob` | 0.5 | chance a lazy miner fakes a task |
+| `--verify-rate` | 0.2 | fraction of tasks audited at random |
+| `--audit-seed` | fresh, secret | seed that picks the audited tasks; pass one to replay a run |
+| `--parent-audit` | off | also audit every unverified tournament winner before it reproduces |
+| `--steps`, `--avg` | 6000, 2000 | solver steps per evaluation and steps averaged (job-wide) |
+| `--ledger` | mock | `mock` (in memory) or `devnet` (the deployed Solana program) |
+| `--remote` | 0 | devnet: wait for N miner nodes to join on their own |
+| `--remote-timeout` | 600 | devnet: seconds to wait for nodes to join, and for a node's result |
+| `--challenge-window` | 10 | devnet: seconds before an unaudited task can be settled |
+| `--seed` | 42 | GA seed; together with `--audit-seed` a run is reproducible |
+| `--quiet-net` | off | hide per-task log lines (fraud events are still shown) |
