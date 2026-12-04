@@ -1,6 +1,6 @@
 # DeCFD
 
-![A wing profile evolving over 30 generations, every candidate computed by miners on Solana devnet: the best shape of each generation and the flow around it](docs/demo/data/run/report/evolution.gif)
+![Vorticity as the flow starts around a wing profile designed on the network](docs/demo/data/run/report/startup.gif)
 
 **A Solana compute network for engineering simulation.** Miners run CFD on their own
 machines. Clients pay in USDC. A verifier audits a sample of the work, and a miner caught
@@ -180,7 +180,7 @@ algorithm uses it to evolve wing profiles. In the demo run, the random shapes of
 reach a lift-to-drag ratio of at most 1.08. The final shape, a cambered profile at 14.6°,
 reaches 2.39, and a 30,000-step rerun of it gives 2.40.
 
-![Flow around the best shape of generation 0 and the final one](docs/demo/data/run/report/before_after.png)
+![The best shape of each generation and the flow around it, over 30 generations](docs/demo/data/run/report/evolution.gif)
 
 The solver is checked against the textbook benchmark, flow past a circular cylinder. At 40
 cells per diameter, drag, wake length, shedding frequency and lift amplitude at Re = 20, 40 and
