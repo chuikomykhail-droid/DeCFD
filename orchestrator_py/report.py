@@ -3,6 +3,7 @@
     python orchestrator_py/report.py               # latest run
     python orchestrator_py/report.py <run_dir>     # a specific run
     python orchestrator_py/report.py --no-anim     # skip the start-up animation (it re-runs the worker)
+    python orchestrator_py/report.py --frames      # also redraw the per-generation frames (after a style change)
 
 Writes <run_dir>/report/:
   convergence.png   best L/D per generation over the whole population
@@ -21,20 +22,14 @@ import os
 import shutil
 import sys
 
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.ticker import MaxNLocator
+from matplotlib.ticker import AutoMinorLocator, MaxNLocator, MultipleLocator
 
 from geometry import shape_outline
+from plot_style import BODY, CRIMSON, INK, INK_2, NAVY, RAMP, SIGNED_CMAP, STEEL, open_frame
 from runs import latest_run_dir, write_json
-from visualizer import BLUE, BODY, DIVERGING_CMAP, GRID, INK, SPEED_MAX, U_IN, draw_speed, load_field
-
-LIGHT_BLUE = "#86b6ef"
-ORANGE = "#eb6834"      # categorical slot 2
-RED = "#e34948"         # reserved for fraud / critical status, always with a text label
-RAMP = ["#b7d3f6", "#86b6ef", "#5598e7", "#2a78d6", "#0d366b"]   # sequential: early -> late
+from visualizer import U_IN, Visualizer, draw_speed, load_field, speed_colorbar
 
 
 # ------------------------------------------------------------------------------ loading
@@ -87,42 +82,50 @@ def miner_stats(events, participants):
 
 
 # ------------------------------------------------------------------------------ figures
-def style(ax):
-    ax.grid(True, color=GRID, linewidth=0.8)
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    ax.spines["left"].set_color(INK)
-    ax.spines["bottom"].set_color(INK)
-    ax.tick_params(colors=INK)
-
-
 def save(fig, out, name):
     path = os.path.join(out, name)
-    fig.savefig(path, dpi=150, bbox_inches="tight")
+    fig.savefig(path)
     plt.close(fig)
     return path
 
 
+def integer_axis(axis, major=5):
+    axis.set_major_locator(MultipleLocator(major))
+    axis.set_minor_locator(MultipleLocator(1))
+
+
 def fig_convergence(history, out):
     gens = history["generations"]
-    fig, ax = plt.subplots(figsize=(9, 4.2))
+    fig, ax = plt.subplots(figsize=(7.2, 3.5))
+    rng = np.random.default_rng(0)   # a little horizontal jitter so equal designs stay visible
+    xs, ys = [], []
     for g in gens:
         pts = [v for v in g["population_ld"] if v > 0]
-        ax.scatter([g["gen"]] * len(pts), pts, s=14, color=LIGHT_BLUE, alpha=0.7, linewidths=0,
-                   label="population" if g["gen"] == 0 else None)
+        xs += [g["gen"]] * len(pts)
+        ys += pts
+    xs = np.array(xs) + rng.uniform(-0.2, 0.2, len(xs))
+    ax.scatter(xs, ys, s=10, facecolors="none", edgecolors=STEEL, linewidths=0.6, zorder=2)
+    x = [g["gen"] for g in gens]
     best = [g["best"]["ld"] for g in gens]
-    ax.plot([g["gen"] for g in gens], best, color=BLUE, linewidth=2, marker="o", markersize=5,
-            label="best of generation")
+    ax.plot(x, best, color=NAVY, linewidth=1.3, marker="o", markersize=2.8, zorder=3)
     gain = 100 * (best[-1] / best[0] - 1) if best[0] > 0 else float("nan")
-    ax.annotate(f"{best[-1]:.2f}  (+{gain:.0f}% vs generation 0)", (gens[-1]["gen"], best[-1]),
-                xytext=(-8, 10), textcoords="offset points", ha="right", color=INK)
+    k = min(3, len(x) - 1)
+    ax.annotate("best design of each generation", (x[k], best[k]), xytext=(-18, 42), textcoords="offset points",
+                ha="left", va="bottom", color=NAVY, fontsize=10,
+                arrowprops=dict(arrowstyle="-", color=NAVY, linewidth=0.5, shrinkA=1, shrinkB=2))
+    ax.annotate(f"$L/D = {best[-1]:.2f}$,  {gain:+.0f}% over generation 0", (x[-1], best[-1]), xytext=(0, 11),
+                textcoords="offset points", ha="right", va="bottom", color=NAVY, fontsize=10)
+    # Label the cloud on its lowest point, away from the best line
+    i = int(np.argmin(ys))
+    ax.annotate("every design the miners evaluated", (xs[i], ys[i]), xytext=(14, 4), textcoords="offset points",
+                ha="left", va="center", color=INK_2, fontsize=10,
+                arrowprops=dict(arrowstyle="-", color=INK_2, linewidth=0.5, shrinkA=0, shrinkB=3))
     ax.set_xlabel("generation")
-    ax.set_ylabel("lift / drag")
-    ax.set_title("Search progress", loc="left")
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.legend(frameon=False, loc="lower right")
-    style(ax)
+    ax.set_ylabel("lift-to-drag ratio $L/D$")
+    ax.set_xlim(-0.8, x[-1] + 0.8)
+    ax.set_ylim(min(0, min(ys)) - 0.1, max(max(ys), best[-1]) * 1.13)
+    integer_axis(ax.xaxis)
+    ax.yaxis.set_minor_locator(AutoMinorLocator())
     return save(fig, out, "convergence.png")
 
 
@@ -139,26 +142,26 @@ def pick_generations(gens, k=5):
 
 def fig_shapes(history, out):
     picks = pick_generations(history["generations"])
-    colors = RAMP[-len(picks):] if len(picks) < len(RAMP) else RAMP
-    fig, ax = plt.subplots(figsize=(9, 4))
+    colors = RAMP[-len(picks):]
+    fig, ax = plt.subplots(figsize=(7.2, 3.2))
     for g, c in zip(picks, colors):
         b = g["best"]
         x, y = shape_outline(b)
         L = b["L"]
         last = g is picks[-1]
-        ax.plot(x / L, y / L, color=c, linewidth=2.4 if last else 1.6,
-                label=f"generation {g['gen']}   L/D {b['ld']:.2f}")
         if last:
-            ax.fill(x / L, y / L, color=c, alpha=0.15)
-    ax.annotate("flow", xy=(0.16, 0.93), xytext=(0.02, 0.93), xycoords="axes fraction",
-                textcoords="axes fraction", va="center", color=INK,
-                arrowprops=dict(arrowstyle="->", color=INK, linewidth=1.2))
+            ax.fill(x / L, y / L, color=c, alpha=0.10, linewidth=0)
+        ax.plot(x / L, y / L, color=c, linewidth=1.5 if last else 0.9,
+                label=f"generation {g['gen']:d},  $L/D = {b['ld']:.2f}$")
+    ax.annotate("", xy=(0.16, 0.1), xytext=(0.04, 0.1), xycoords="axes fraction",
+                arrowprops=dict(arrowstyle="-|>", color=INK, linewidth=0.7, mutation_scale=8))
+    ax.text(0.1, 0.13, r"$U_\infty$", transform=ax.transAxes, ha="center", va="bottom", fontsize=11)
     ax.set_aspect("equal")
-    ax.set_xlabel("x / chord")
-    ax.set_ylabel("y / chord")
-    ax.set_title("Best shape over the generations", loc="left")
-    ax.legend(frameon=False, loc="center left", bbox_to_anchor=(1.0, 0.5))
-    style(ax)
+    ax.set_xlabel("$x/c$")
+    ax.set_ylabel("$y/c$")
+    ax.xaxis.set_minor_locator(AutoMinorLocator())
+    ax.yaxis.set_minor_locator(AutoMinorLocator())
+    ax.legend(loc="center left", bbox_to_anchor=(1.03, 0.5), handlelength=1.8, labelspacing=0.6)
     return save(fig, out, "shapes.png")
 
 
@@ -167,37 +170,36 @@ def fig_before_after(history, run_dir, out):
     first, last = gens[0], gens[-1]
     if not (first.get("field") and last.get("field")):
         return None
-    fig, axs = plt.subplots(2, 1, figsize=(10, 7.2))
-    for ax, g, label in zip(axs, (first, last), ("Generation 0 winner", f"Final winner (generation {last['gen']})")):
+    fig, axs = plt.subplots(2, 1, figsize=(8.4, 6.2))
+    for ax, g, tag in zip(axs, (first, last), ("(a)  best of generation 0", f"(b)  best of generation {last['gen']}")):
         b = g["best"]
         im = draw_speed(ax, *load_field(os.path.join(run_dir, g["field"])), streamlines=True)
-        ax.set_title(f"{label}:  L/D {b['ld']:.2f}   (Cd {b['cd']:.3f}, Cl {b['cl']:.3f})", loc="left")
-    cb = fig.colorbar(im, ax=axs, fraction=0.02, pad=0.01)
-    ticks = np.arange(0, SPEED_MAX + 1e-9, 0.05)
-    cb.set_ticks(ticks)
-    cb.set_ticklabels([f"{t / U_IN:.1f}" for t in ticks])
-    cb.set_label("speed / inlet speed")
+        ax.set_title(tag, loc="left", fontsize=10.5)
+        ax.set_title(f"$L/D = {b['ld']:.2f}$,   $C_D = {b['cd']:.3f}$,   $C_L = {b['cl']:.3f}$", loc="right",
+                     fontsize=10.5)
+    speed_colorbar(fig, im, axs, fraction=0.018)
     return save(fig, out, "before_after.png")
 
 
 def fig_genes(history, out):
     gens = history["generations"]
     x = [g["gen"] for g in gens]
-    panels = [("angle of attack, °", [g["best"]["alpha"] for g in gens]),
-              ("camber, cells", [g["best"]["camber"] for g in gens])]
-    names = ["nose t0", "t1 (¼ chord)", "t2 (½ chord)", "t3 (¾ chord)", "tail t4"]
-    panels += [(f"thickness {n}, cells", [g["best"]["t_pts"][i] for g in gens]) for i, n in enumerate(names)]
-    panels.append(("mutation step (1/5 rule)", [g["mutation_scale"] for g in gens]))
-    fig, axs = plt.subplots(2, 4, figsize=(13, 5.2), sharex=True)
-    for ax, (title, y) in zip(axs.flat, panels):
-        ax.plot(x, y, color=BLUE, linewidth=2, drawstyle="steps-post")
-        ax.set_title(title, loc="left", fontsize=10)
-        ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=5))
-        style(ax)
+    panels = [(r"angle of attack $\alpha$, deg", [g["best"]["alpha"] for g in gens]),
+              (r"camber $h$, cells", [g["best"]["camber"] for g in gens])]
+    where = ["nose", "$c/4$", "$c/2$", "$3c/4$", "tail"]
+    panels += [(f"thickness $t_{i}$ ({w}), cells", [g["best"]["t_pts"][i] for g in gens]) for i, w in enumerate(where)]
+    panels.append((r"mutation step $\sigma$", [g["mutation_scale"] for g in gens]))
+    fig, axs = plt.subplots(2, 4, figsize=(10.5, 4.3), sharex=True)
+    for ax, (title, y), tag in zip(axs.flat, panels, "abcdefgh"):
+        ax.plot(x, y, color=NAVY, linewidth=1.0, drawstyle="steps-post")
+        ax.set_title(f"({tag})  {title}", loc="left", fontsize=9.5)
+        integer_axis(ax.xaxis, 10)
+        ax.yaxis.set_major_locator(MaxNLocator(4))
+        ax.yaxis.set_minor_locator(AutoMinorLocator())
+        ax.tick_params(labelsize=9)
     for ax in axs[1]:
         ax.set_xlabel("generation")
-    fig.suptitle("Design parameters of the best shape", x=0.01, ha="left")
-    fig.tight_layout()
+    fig.tight_layout(w_pad=1.6, h_pad=1.2)
     return save(fig, out, "genes.png")
 
 
@@ -206,41 +208,55 @@ def fig_network(events, participants, out):
     miners = miner_stats(events, participants)
     if not per_epoch:
         return None
-    fig, (a, b) = plt.subplots(1, 2, figsize=(13, 4.2), gridspec_kw={"width_ratios": [1.6, 1]})
+    fig, (a, b) = plt.subplots(1, 2, figsize=(11, 3.7), gridspec_kw={"width_ratios": [1.65, 1], "wspace": 0.3})
 
     x = np.arange(len(per_epoch))
-    w = 0.38
-    a.bar(x - w / 2, [s["tasks"] for s in per_epoch], w, color=BLUE, label="tasks computed")
-    a.bar(x + w / 2, [s["audits"] for s in per_epoch], w, color=ORANGE, label="tasks re-computed by the verifier")
-    for i, s in enumerate(per_epoch):
-        if s["fraud"]:
-            top = max(s["tasks"], s["audits"])
-            a.annotate(f"{s['fraud']} fake{'s' if s['fraud'] > 1 else ''} caught", (i, top), xytext=(0, 6),
-                       textcoords="offset points",
-                       ha="center", color=RED, fontsize=9, fontweight="bold")
-    a.set_xlabel("epoch (generation)")
+    tasks = np.array([s["tasks"] for s in per_epoch])
+    audits = np.array([s["audits"] for s in per_epoch])
+    a.bar(x, tasks, 0.72, color=STEEL, label="tasks computed by miners")
+    a.bar(x, audits, 0.72, color=NAVY, label="of which re-computed by the verifier")
+    fraud = [(i, s["fraud"]) for i, s in enumerate(per_epoch) if s["fraud"]]
+    top = tasks.max()
+    for i, n in fraud:
+        a.plot(i, tasks[i] + 0.06 * top, marker="v", color=CRIMSON, markersize=4.5, linestyle="none")
+    if fraud:
+        i0 = fraud[0][0]
+        n_fake = sum(n for _, n in fraud)
+        a.annotate(f"fake results caught: {n_fake}", (i0, tasks[i0] + 0.06 * top), xytext=(9, 0),
+                   textcoords="offset points", ha="left", va="center", color=CRIMSON, fontsize=9.5)
+    a.set_ylim(0, top * 1.18)
+    a.set_xlim(-0.8, len(per_epoch) - 0.2)
+    a.set_xlabel("epoch (one generation of the search)")
     a.set_ylabel("tasks")
-    a.set_title("Work and audits per epoch", loc="left")
-    a.xaxis.set_major_locator(MaxNLocator(integer=True))
-    a.legend(frameon=False, loc="upper right")
-    style(a)
+    integer_axis(a.xaxis)
+    a.yaxis.set_minor_locator(AutoMinorLocator())
+    open_frame(a)
+    a.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, handlelength=1.0, columnspacing=1.4,
+             borderaxespad=0.2)
 
     names = [m["name"] for m in miners.values()]
     y = np.arange(len(names))
-    b.barh(y + 0.2, [m["earned"] for m in miners.values()], 0.38, color=BLUE, label="earned")
-    b.barh(y - 0.2, [m["stake"] for m in miners.values()], 0.38, color=BODY, label="stake left")
+    earned = [m["earned"] for m in miners.values()]
+    stake = [m["stake"] for m in miners.values()]
+    b.barh(y - 0.18, earned, 0.32, color=NAVY, label="earned")
+    b.barh(y + 0.18, stake, 0.32, color=BODY, label="stake left")
+    span = max(earned + stake) or 1
     for i, m in enumerate(miners.values()):
+        b.text(m["earned"] + 0.015 * span, i - 0.18, f"{m['earned']:g}", va="center", fontsize=8.5, color=INK_2)
         if m["banned"]:
-            b.text(m["stake"] + 5, i - 0.2, f"banned: caught {m['caught']}×", va="center", color=RED, fontsize=9,
-                   fontweight="bold")
+            b.text(m["stake"] + 0.015 * span, i + 0.18, f"{m['stake']:g}   banned after {m['caught']} fakes",
+                   va="center", fontsize=8.5, color=CRIMSON)
+        else:
+            b.text(m["stake"] + 0.015 * span, i + 0.18, f"{m['stake']:g}", va="center", fontsize=8.5, color=INK_2)
     b.set_yticks(y)
     b.set_yticklabels(names)
-    b.invert_yaxis()
+    b.set_ylim(len(names) - 0.4, -0.75)
+    b.set_xlim(0, span * 1.55)
     b.set_xlabel("tokens")
-    b.set_title("Miners", loc="left")
-    b.legend(frameon=False, loc="lower right")
-    style(b)
-    fig.tight_layout()
+    b.xaxis.set_minor_locator(AutoMinorLocator())
+    open_frame(b)
+    b.tick_params(axis="y", which="both", left=False)
+    b.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2, handlelength=1.0, borderaxespad=0.2)
     return save(fig, out, "network.png")
 
 
@@ -298,13 +314,16 @@ def gif_startup(history, run_dir, out, n_frames=60):
     frames = []
     for k, w in enumerate(snaps):
         fig, ax = plt.subplots(figsize=(9, 3.4))
-        ax.imshow(np.ma.masked_where(solid, w), cmap=DIVERGING_CMAP.with_extremes(bad=BODY),
+        ax.imshow(np.ma.masked_where(solid, w), cmap=SIGNED_CMAP.with_extremes(bad=BODY),
                   vmin=-lim, vmax=lim, origin="upper", interpolation="bilinear")
+        ax.contour(solid, levels=[0.5], colors=INK, linewidths=0.6)
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.set_title("Flow starting around the final shape (vorticity)", loc="left", fontsize=12)
+        ax.tick_params(which="both", top=False, right=False)
+        ax.set_title(r"vorticity $\omega_z$ as the flow starts around the final shape", loc="left",
+                     fontsize=11.5, style="italic")
         chords = (k * every + 1) * U_IN / b["L"]
-        ax.set_title(f"{chords:4.1f} chord lengths travelled", loc="right", fontsize=12, color=INK)
+        ax.set_title(rf"$tU_\infty/c = {chords:.1f}$", loc="right", fontsize=11.5)
         fig.tight_layout()
         fig.canvas.draw()
         frames.append(Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3])
@@ -354,13 +373,24 @@ def summary(history, events, participants):
     }
 
 
-def build_report(run_dir, animate=True):
+def rerender_frames(history, run_dir):
+    """Draw the per-generation frames again from the saved flow fields (after a style change)."""
+    vis = Visualizer(os.path.join(run_dir, "frames"))
+    for g in history["generations"]:
+        field = g.get("field") and os.path.join(run_dir, g["field"])
+        if field and os.path.exists(field):
+            vis.render_field(g["gen"], g["best"]["ld"], field)
+
+
+def build_report(run_dir, animate=True, frames=False):
     history, events, participants = load_run(run_dir)
     if not history["generations"]:
         print("No generations yet.")
         return None
     out = os.path.join(run_dir, "report")
     os.makedirs(out, exist_ok=True)
+    if frames:
+        rerender_frames(history, run_dir)
     made = [fig_convergence(history, out), fig_shapes(history, out), fig_before_after(history, run_dir, out),
             fig_genes(history, out), fig_network(events, participants, out), gif_evolution(run_dir, out)]
     if animate:
@@ -377,11 +407,13 @@ def main():
     ap = argparse.ArgumentParser(description="Build the static report for a DeCFD run")
     ap.add_argument("run_dir", nargs="?", help="run folder (default: the latest run)")
     ap.add_argument("--no-anim", action="store_true", help="skip the start-up animation")
+    ap.add_argument("--frames", action="store_true",
+                    help="also redraw the per-generation frames from the saved flow fields")
     args = ap.parse_args()
     run_dir = args.run_dir or latest_run_dir()
     if not run_dir or not os.path.exists(os.path.join(run_dir, "history.json")):
         sys.exit("No run folder found. Run app.py first, or pass a run folder.")
-    build_report(run_dir, animate=not args.no_anim)
+    build_report(run_dir, animate=not args.no_anim, frames=args.frames)
 
 
 if __name__ == "__main__":

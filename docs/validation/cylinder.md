@@ -40,9 +40,9 @@ Doubling the resolution moves every value towards the references.
 
 ## Figures
 
-**Steady wakes: streamlines and recirculation length (orange)**
+**Steady wakes: streamlines and recirculation length (terracotta line)**
 
-![Steady wakes: streamlines and recirculation length (orange)](steady_wakes.png)
+![Steady wakes: streamlines and recirculation length (terracotta line)](steady_wakes.png)
 
 **Lift and drag history at Re = 100**
 

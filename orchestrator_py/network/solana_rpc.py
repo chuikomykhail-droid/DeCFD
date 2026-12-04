@@ -115,6 +115,19 @@ class RpcClient:
     def balance(self, pubkey):
         return self.call("getBalance", [str(pubkey), {"commitment": "confirmed"}])["value"]
 
+    def token_balance(self, token_account):
+        """Base units held by an SPL token account; 0 if the account does not exist yet."""
+        try:
+            v = self.call("getTokenAccountBalance", [str(token_account), {"commitment": "confirmed"}])["value"]
+        except RpcError as e:
+            if "could not find account" in str(e) or "Invalid param" in str(e):
+                return 0
+            raise
+        return int(v["amount"])
+
+    def rent_exempt(self, size):
+        return self.call("getMinimumBalanceForRentExemption", [size])
+
     def airdrop(self, pubkey, lamports):
         return self.call("requestAirdrop", [str(pubkey), lamports])
 

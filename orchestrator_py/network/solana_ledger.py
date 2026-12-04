@@ -1,8 +1,10 @@
 """Ledger backed by the DeCFD Anchor program (solana/programs/decfd) on Solana devnet.
 
 Same interface as the mock: every method sends one instruction, signed by the wallet that
-the program requires. Amounts in the interface are "tokens"; on chain they are lamports
-(tokens * lamports_per_token).
+the program requires. Amounts in the interface are "tokens"; on chain they are base units of
+the network's SPL token (tokens * units_per_token). The token is USDC on mainnet and a test
+mint with the same 6 decimals on devnet; by default 1 token = 0.01 of it. SOL only pays
+transaction fees and account rent.
 
 Throughput: independent instructions (all tasks of a generation, all payouts of an epoch)
 are sent back to back without waiting; the ledger waits for confirmations only when the
@@ -29,6 +31,8 @@ from worker_runner import APP_DIR, FROZEN
 
 from .ledger import Ledger, LedgerError
 from .solana_rpc import DEVNET, RpcClient, RpcError
+from .spl_token import TOKEN_PROGRAM, ata, create_ata_idempotent, decode_mint, mint_to
+from .spl_token import transfer as token_transfer
 from .wallet import short
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -38,11 +42,12 @@ DEPLOYMENT = os.path.join(APP_DIR, "deployment.json") if FROZEN else os.path.joi
 
 TASK_STATUS = {0: "open", 1: "submitted", 2: "verified", 3: "rejected", 4: "finalized", 5: "cancelled"}
 TASK_SIZE = 290            # 8 + Task::INIT_SPACE, fixed layout
-CONFIG_SIZE = 109
+CONFIG_SIZE = 141          # 8 + Config::INIT_SPACE: the token mint was appended at offset 109
 MINER_SIZE = 126           # the name is padded to its max length in the allocation
 TASK_ASSIGNED_OFFSET = 40
 TASK_STATUS_OFFSET = 72
-FUND_BUFFER = 6_000_000    # lamports for account rent + fees on top of a stake (0.006 SOL)
+FUND_BUFFER = 10_000_000   # lamports a miner needs for rent (miner account, stake vault, ATA) and fees: 0.01 SOL
+UNITS_PER_TOKEN = 10_000   # 1 token = 0.01 USDC (6 decimals)
 
 
 # ------------------------------------------------------------------------------ encoding
@@ -94,12 +99,26 @@ def task_pda(program, job, index):
     return Pubkey.find_program_address([b"task", _pk(job), _u32(index)], program)[0]
 
 
+def treasury_pda(program, config):
+    return Pubkey.find_program_address([b"treasury", _pk(config)], program)[0]
+
+
+def stake_pda(program, miner):
+    """The token account holding one miner's stake (`miner` is the miner account, not the wallet)."""
+    return Pubkey.find_program_address([b"stake", _pk(miner)], program)[0]
+
+
+def escrow_pda(program, job):
+    return Pubkey.find_program_address([b"escrow", _pk(job)], program)[0]
+
+
 # ------------------------------------------------------------------------------ decoding
 def decode_config(d):
     return {"admin": str(Pubkey(d[8:40])), "verifier": str(Pubkey(d[40:72])),
             "network_id": struct.unpack_from("<Q", d, 72)[0], "min_stake": struct.unpack_from("<Q", d, 80)[0],
             "challenge_window": struct.unpack_from("<q", d, 88)[0], "treasury": struct.unpack_from("<Q", d, 96)[0],
-            "slash_bps": struct.unpack_from("<H", d, 104)[0], "verifier_share_bps": struct.unpack_from("<H", d, 106)[0]}
+            "slash_bps": struct.unpack_from("<H", d, 104)[0], "verifier_share_bps": struct.unpack_from("<H", d, 106)[0],
+            "mint": str(Pubkey(d[109:141]))}
 
 
 def decode_miner(d):
@@ -126,6 +145,15 @@ def decode_task(d):
             "reward": struct.unpack_from("<Q", d, 177)[0], "miner": str(Pubkey(d[185:217])),
             "result": list(struct.unpack_from("<4d", d, 217)), "result_hash": d[249:281].hex(),
             "submitted_at": struct.unpack_from("<q", d, 281)[0]}
+
+
+def register_accounts(program, config, mint, authority):
+    """Accounts of register_miner, in the order of the program's RegisterMiner context.
+    Shared with miner_node.py, where a remote node registers itself."""
+    miner = miner_pda(program, config, authority)
+    m = lambda k, s=False, w=False: AccountMeta(k if isinstance(k, Pubkey) else Pubkey.from_string(str(k)), s, w)  # noqa: E731
+    return [m(config), m(mint), m(miner, w=True), m(stake_pda(program, miner), w=True), m(ata(authority, mint), w=True),
+            m(authority, True, True), m(SYSTEM_PROGRAM), m(TOKEN_PROGRAM)]
 
 
 # ------------------------------------------------------------------------------ wallets
@@ -168,16 +196,21 @@ def load_deployment():
 class SolanaLedger(Ledger):
     cluster = "devnet"
 
-    def __init__(self, log_dir, program_id=None, rpc_url=None, lamports_per_token=100_000,
-                 challenge_window=10, network_id=None):
-        dep = load_deployment() if program_id is None or rpc_url is None else {}
+    def __init__(self, log_dir, program_id=None, rpc_url=None, units_per_token=UNITS_PER_TOKEN,
+                 challenge_window=10, network_id=None, mint=None):
+        dep = load_deployment() if program_id is None or rpc_url is None or mint is None else {}
         self.program_id = program_id or dep["program_id"]
         self.program = Pubkey.from_string(self.program_id)
         self.rpc = RpcClient(rpc_url or dep.get("rpc", DEVNET))
-        self.lpt = lamports_per_token
+        mint = mint or dep.get("mint")
+        if not mint:
+            raise LedgerError("No token mint in solana/deployment.json: run `python orchestrator_py/devnet.py mint`")
+        self.mint = Pubkey.from_string(str(mint))
+        self.lpt = units_per_token
         self.window = challenge_window
         self.network_id = network_id or int(time.time())
-        self.meta = {"network_id": self.network_id, "lamports_per_token": self.lpt}
+        self.meta = {"network_id": self.network_id, "mint": str(self.mint), "units_per_token": self.lpt}
+        self._mint_authority = None
 
         self._lock = threading.RLock()
         self.slot = 0                # local event counter (the dashboard orders events by it)
@@ -256,13 +289,14 @@ class SolanaLedger(Ledger):
             raise LedgerError(f"{len(pending)} transaction(s) not confirmed, even after resending")
         self._pending = []
 
-    def _ix(self, kind, ix_name, accounts, data, signers, payer, event, **fields):
-        """Send one program instruction; wait for earlier ones first if this step depends on them."""
+    def _ix(self, kind, ix_name, accounts, data, signers, payer, event, pre=(), **fields):
+        """Send one program instruction (after `pre`, e.g. creating a token account it needs);
+        wait for earlier ones first if this step depends on them."""
         if kind != self._last_kind:
             self._sync()
         self._last_kind = kind
         ix = Instruction(self.program, ix_discriminator(ix_name) + data, accounts)
-        sig = self._send([ix], signers, payer)
+        sig = self._send(list(pre) + [ix], signers, payer)
         self._event(sig, event, payer.pubkey, **fields)
         return sig
 
@@ -301,22 +335,44 @@ class SolanaLedger(Ledger):
     def wallet(self, label, rng=None):
         return SolanaWallet(load_keypair(label), label)
 
+    def token_account(self, pubkey):
+        return ata(pubkey, self.mint)
+
     def airdrop(self, pubkey, amount):
-        """Fund a wallet from the client's wallet (devnet faucets are rate-limited)."""
+        """Fund a wallet from the client's wallet: SOL for rent and fees (devnet faucets are
+        rate-limited), and `amount` tokens in its token account. The tokens are minted when the
+        client holds the mint authority (the devnet test mint), otherwise sent from the client's own."""
         with self._lock:
             self.supply += amount
-            if self.funder is None or pubkey == self.funder.pubkey:
+            if self.funder is None:
                 return
-            target = amount * self.lpt + FUND_BUFFER
-            have = self.rpc.balance(pubkey)
-            if have >= target:
-                return
+            ixs = []
+            me = pubkey == self.funder.pubkey
+            if not me:
+                have = self.rpc.balance(pubkey)
+                if have < FUND_BUFFER:
+                    ixs.append(transfer(TransferParams(from_pubkey=self.funder.keypair.pubkey(),
+                                                       to_pubkey=Pubkey.from_string(pubkey),
+                                                       lamports=FUND_BUFFER - have)))
+            dest = self.token_account(pubkey)
+            ixs.append(create_ata_idempotent(self.funder.pubkey, pubkey, self.mint))
+            short_by = amount * self.lpt - self.rpc.token_balance(dest)
+            if short_by > 0:
+                if self._mint_authority is None:
+                    got = self.rpc.account(self.mint)
+                    self._mint_authority = decode_mint(got[0])["authority"] if got else ""
+                if self._mint_authority == self.funder.pubkey:
+                    ixs.append(mint_to(self.mint, dest, self.funder.pubkey, short_by))
+                elif me:
+                    raise LedgerError(f"Client wallet {pubkey} holds too few tokens: it needs {amount} "
+                                      f"({amount * self.lpt} base units of {self.mint})")
+                else:
+                    ixs.append(token_transfer(self.token_account(self.funder.pubkey), dest, self.funder.pubkey,
+                                              short_by))
             if self._last_kind != "fund":
                 self._sync()
             self._last_kind = "fund"
-            ix = transfer(TransferParams(from_pubkey=self.funder.keypair.pubkey(),
-                                         to_pubkey=Pubkey.from_string(pubkey), lamports=target - have))
-            self._send([ix], [], self.funder)
+            self._send(ixs, [], self.funder)
 
     # ------------------------------------------------------------------ instructions
     def initialize(self, admin, verifier_pubkey, min_stake, slash_bps, verifier_share_bps):
@@ -330,11 +386,13 @@ class SolanaLedger(Ledger):
             self.config_key = config_pda(self.program, admin.pubkey, self.network_id)
             self.meta["config"] = str(self.config_key)
             self.config = {"admin": admin.pubkey, "verifier": verifier_pubkey, "min_stake": min_stake * self.lpt,
-                           "slash_bps": slash_bps, "verifier_share_bps": verifier_share_bps, "treasury": 0}
+                           "slash_bps": slash_bps, "verifier_share_bps": verifier_share_bps, "treasury": 0,
+                           "mint": str(self.mint)}
             data = (_u64(self.network_id) + _pk(verifier_pubkey) + _u64(min_stake * self.lpt)
                     + _u16(slash_bps) + _u16(verifier_share_bps) + _i64(self.window))
-            accounts = [self._m(self.config_key, writable=True), self._m(admin.pubkey, True, True),
-                        self._m(SYSTEM_PROGRAM)]
+            accounts = [self._m(self.config_key, writable=True), self._m(self.mint),
+                        self._m(treasury_pda(self.program, self.config_key), writable=True),
+                        self._m(admin.pubkey, True, True), self._m(SYSTEM_PROGRAM), self._m(TOKEN_PROGRAM)]
             return self._ix("init", "initialize", accounts, data, [admin], admin, "initialize",
                             verifier=verifier_pubkey, min_stake=min_stake, slash_bps=slash_bps,
                             verifier_share_bps=verifier_share_bps, config=str(self.config_key))
@@ -342,8 +400,7 @@ class SolanaLedger(Ledger):
     def register_miner(self, miner, name, stake):
         with self._lock:
             key = miner_pda(self.program, self.config_key, miner.pubkey)
-            accounts = [self._m(self.config_key), self._m(key, writable=True), self._m(miner.pubkey, True, True),
-                        self._m(SYSTEM_PROGRAM)]
+            accounts = register_accounts(self.program, self.config_key, self.mint, miner.pubkey)
             sig = self._ix("register", "register_miner", accounts, _string(name) + _u64(stake * self.lpt),
                            [miner], miner, "register_miner", name=name, stake=stake)
             self.miners[miner.pubkey] = {"name": name, "stake": stake * self.lpt, "earned": 0, "slashed": 0,
@@ -375,8 +432,10 @@ class SolanaLedger(Ledger):
             self._job_ids[job_id], self._job_keys[job_id] = jid, key
             data = (_u64(jid) + _u64(budget * self.lpt) + _u64(reward * self.lpt) + bytes.fromhex(binary_hash)
                     + _u32(steps) + _u32(avg))
-            accounts = [self._m(self.config_key), self._m(key, writable=True), self._m(client.pubkey, True, True),
-                        self._m(SYSTEM_PROGRAM)]
+            accounts = [self._m(self.config_key), self._m(self.mint), self._m(key, writable=True),
+                        self._m(escrow_pda(self.program, key), writable=True),
+                        self._m(self.token_account(client.pubkey), writable=True), self._m(client.pubkey, True, True),
+                        self._m(SYSTEM_PROGRAM), self._m(TOKEN_PROGRAM)]
             sig = self._ix("job", "create_job", accounts, data, [client], client, "create_job",
                            job=job_id, budget=budget, reward=reward, binary_hash=binary_hash, address=str(key))
             self.jobs[job_id] = {"client": client.pubkey, "budget": budget * self.lpt, "escrow": budget * self.lpt,
@@ -451,10 +510,13 @@ class SolanaLedger(Ledger):
             t = self._task(task_id)
             if t["status"] != "submitted":
                 raise LedgerError(f"Task {task_id} is {t['status']}, not submitted")
+            miner_key = miner_pda(self.program, self.config_key, t["miner"])
             accounts = [self._m(self.config_key, writable=True), self._m(self._job_keys[t["job"]], writable=True),
-                        self._m(t["address"], writable=True),
-                        self._m(miner_pda(self.program, self.config_key, t["miner"]), writable=True),
-                        self._m(verifier.pubkey, True, True)]
+                        self._m(t["address"], writable=True), self._m(miner_key, writable=True),
+                        self._m(stake_pda(self.program, miner_key), writable=True),
+                        self._m(self.token_account(verifier.pubkey), writable=True),
+                        self._m(treasury_pda(self.program, self.config_key), writable=True),
+                        self._m(verifier.pubkey, True, True), self._m(TOKEN_PROGRAM)]
             data = bytes.fromhex(verifier_hash)
             if verifier_hash == t["result_hash"]:
                 self._ix("audit", "resolve_challenge", accounts, data, [verifier], verifier, "verify_ok", task=task_id)
@@ -489,11 +551,15 @@ class SolanaLedger(Ledger):
                 if wait > 0:
                     time.sleep(wait)
             job = self.jobs[t["job"]]
-            accounts = [self._m(self.config_key), self._m(self._job_keys[t["job"]], writable=True),
-                        self._m(t["address"], writable=True),
+            job_key = self._job_keys[t["job"]]
+            accounts = [self._m(self.config_key), self._m(job_key, writable=True), self._m(t["address"], writable=True),
                         self._m(miner_pda(self.program, self.config_key, t["miner"]), writable=True),
-                        self._m(t["miner"], writable=True), self._m(signer.pubkey, signer=True)]
+                        self._m(escrow_pda(self.program, job_key), writable=True),
+                        self._m(self.token_account(t["miner"]), writable=True), self._m(signer.pubkey, signer=True),
+                        self._m(TOKEN_PROGRAM)]
+            # A remote miner staked from its token account, so it exists; creating it is then a no-op
             self._ix("settle", "settle_task", accounts, b"", [signer], signer, "settle_task", task=task_id,
+                     pre=[create_ata_idempotent(signer.pubkey, t["miner"], self.mint)],
                      miner=t["miner"], paid=self.tok(t["reward"]))
             job["escrow"] -= t["reward"]
             job["reserved"] -= t["reward"]
@@ -517,7 +583,10 @@ class SolanaLedger(Ledger):
             job = self.jobs[job_id]
             if job["reserved"]:
                 raise LedgerError(f"Job {job_id} still has unsettled tasks")
-            accounts = [self._m(self._job_keys[job_id], writable=True), self._m(client.pubkey, True, True)]
+            job_key = self._job_keys[job_id]
+            accounts = [self._m(job_key, writable=True), self._m(escrow_pda(self.program, job_key), writable=True),
+                        self._m(self.token_account(client.pubkey), writable=True), self._m(client.pubkey, True, True),
+                        self._m(TOKEN_PROGRAM)]
             refund = job["escrow"]
             self._ix("close", "close_job", accounts, b"", [client], client, "close_job", job=job_id,
                      refund=self.tok(refund))
@@ -540,7 +609,8 @@ class SolanaLedger(Ledger):
         return self._tokens(self.jobs[job_id], ("budget", "escrow", "reserved", "reward"))
 
     def balance(self, pubkey):
-        return self.tok(self.rpc.balance(pubkey))
+        """Tokens in the wallet's token account."""
+        return self.tok(self.rpc.token_balance(self.token_account(pubkey)))
 
     def current_slot(self):
         return self.slot

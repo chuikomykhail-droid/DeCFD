@@ -5,6 +5,7 @@
 
 /            -> dashboard/ (static files)
 /data/...    -> orchestrator_py/runs/... (run folders, read-only)
+/fonts/...   -> docs/fonts/ (the TeX typeface the dashboard uses)
 /data/runs.json is generated on each request from the run folders.
 """
 import argparse
@@ -20,6 +21,7 @@ from worker_runner import RUNS_DIR
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DASHBOARD = os.path.join(ROOT, "dashboard")
+FONTS = os.path.join(ROOT, "docs", "fonts")
 
 
 def list_runs():
@@ -55,6 +57,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = unquote(urlparse(path).path)
         if path.startswith("/data/"):
             return safe_join(RUNS_DIR, path[len("/data/"):])
+        if path.startswith("/fonts/"):
+            return safe_join(FONTS, path[len("/fonts/"):])
         return safe_join(DASHBOARD, path)
 
     def do_GET(self):

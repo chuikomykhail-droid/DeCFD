@@ -25,12 +25,13 @@ import traceback
 from solders.instruction import AccountMeta, Instruction
 from solders.message import Message
 from solders.pubkey import Pubkey
-from solders.system_program import ID as SYSTEM_PROGRAM
 from solders.transaction import Transaction
 
-from network.solana_ledger import (CONFIG_SIZE, DEPLOYMENT, FUND_BUFFER, SolanaWallet, _f64s, _finite, _string, _u64,
-                                   decode_config, decode_job, decode_task, ix_discriminator, job_pda, load_deployment,
-                                   load_keypair, miner_pda, task_label, task_pda)
+from network.solana_ledger import (CONFIG_SIZE, DEPLOYMENT, FUND_BUFFER, UNITS_PER_TOKEN, SolanaWallet, _f64s,
+                                   _finite, _string, _u64, decode_config, decode_job, decode_task, ix_discriminator,
+                                   job_pda, load_deployment, load_keypair, miner_pda, register_accounts, task_label,
+                                   task_pda)
+from network.spl_token import ata
 from network.solana_rpc import RpcClient, RpcError
 from worker_runner import APP_DIR, FROZEN, WORKER_PATH, file_hash, result_hash, run_worker
 import superwing_tasks as sw
@@ -126,17 +127,18 @@ def join(rpc, program, me, config, args):
         print(f"Already registered on network {str(config)[:8]}..")
         return account
     cfg = decode_config(rpc.account(config)[0])
-    stake = max(args.stake * args.lamports_per_token, cfg["min_stake"])
-    need = stake + FUND_BUFFER
-    while rpc.balance(me.pubkey) < need:
-        print(f"Waiting for funds: need {need / 1e9:.4f} SOL at {me.pubkey}\n"
-              f"  e.g. python orchestrator_py/devnet.py fund {me.pubkey} {need / 1e9 + 0.01:.3f}")
+    stake = max(args.stake * args.units_per_token, cfg["min_stake"])
+    tokens = ata(me.pubkey, cfg["mint"])
+    # SOL pays rent and fees; the stake is in the network's token, held in the node's token account
+    while rpc.balance(me.pubkey) < FUND_BUFFER or rpc.token_balance(tokens) < stake:
+        print(f"Waiting for funds at {me.pubkey}: {FUND_BUFFER / 1e9:.3f} SOL and {stake / args.units_per_token:g} "
+              f"tokens (have {rpc.balance(me.pubkey) / 1e9:.4f} SOL, "
+              f"{rpc.token_balance(tokens) / args.units_per_token:g} tokens)\n"
+              f"  e.g. python orchestrator_py/devnet.py fund {me.pubkey} --tokens {stake / args.units_per_token:g}")
         time.sleep(10)
-    send(rpc, program, "register_miner",
-         [AccountMeta(config, False, False), AccountMeta(account, False, True),
-          AccountMeta(me.keypair.pubkey(), True, True), AccountMeta(SYSTEM_PROGRAM, False, False)],
+    send(rpc, program, "register_miner", register_accounts(program, config, cfg["mint"], me.pubkey),
          _string(me.label[:16]) + _u64(stake), me)
-    print(f"Joined network {str(config)[:8]}.. with stake {stake / 1e9:.4f} SOL")
+    print(f"Joined network {str(config)[:8]}.. with stake {stake / args.units_per_token:g} tokens")
     return account
 
 
@@ -261,7 +263,8 @@ def main():
     ap.add_argument("--name", default=default_name, help="miner name (max 16 bytes); key: keys/node-<name>.json")
     ap.add_argument("--config", help="join this network only (default: follow the coordinator's newest network)")
     ap.add_argument("--stake", type=int, default=400, help="stake in tokens")
-    ap.add_argument("--lamports-per-token", type=int, default=100_000)
+    ap.add_argument("--units-per-token", type=int, default=UNITS_PER_TOKEN,
+                    help="base units of the network's token per token (default: 1 token = 0.01 USDC)")
     ap.add_argument("--cheat-prob", type=float, default=0.0, help="fake this share of results (to demo slashing)")
     ap.add_argument("--cheat-cycles", type=int, default=0,
                     help="SuperWing: stop every solve after this many cycles and claim the full run (to demo audits)")

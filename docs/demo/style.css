@@ -1,53 +1,32 @@
+/* One look with the report figures (orchestrator_py/plot_style.py): an engineering paper, light only.
+   Latin Modern is the TeX typeface (docs/fonts, GUST Font License). */
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman"), url("../fonts/lmroman10-regular.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: italic; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman Italic"), url("../fonts/lmroman10-italic.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 700; font-display: swap;
+  src: local("Latin Modern Roman Bold"), url("../fonts/lmroman10-bold.otf") format("opentype"); }
 :root {
   color-scheme: light;
-  --bg: #f4f3ef;
-  --surface: #fcfcfb;
-  --surface-2: #f0efec;
-  --border: #e2e1dc;
-  --text: #0b0b0b;
-  --text-2: #52514e;
-  --muted: #8a8984;
-  --blue: #2a78d6;
-  --blue-light: #86b6ef;
-  --red: #c93a39;
-  --red-bg: #fbe9e8;
-  --green: #0f7a2e;
-  --green-bg: #e3f3e7;
-  --grid: #e5e4df;
-  --amber: #c27612;
-  --amber-light: #f2d3a6;
-  --shadow: 0 1px 2px rgba(0, 0, 0, .05);
-  --font: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --bg: #f8f7f3;
+  --surface: #ffffff;
+  --surface-2: #f3f1ec;
+  --border: #e4e0d6;
+  --text: #1b1b1b;
+  --text-2: #5a554d;
+  --muted: #857f74;
+  --blue: #1f3b5a;          /* navy: the main series */
+  --blue-light: #8fa9c2;    /* steel: populations, context */
+  --red: #9e1b32;           /* crimson: fraud, always with a label */
+  --red-bg: #f6e6e8;
+  --green: #4d5e22;         /* olive: verified */
+  --green-bg: #eef0e2;
+  --grid: #ece9e2;
+  --amber: #b4532a;         /* terracotta: remote miners */
+  --amber-light: #efd6c8;
+  --shadow: none;
+  --font: "Latin Modern Roman", "CMU Serif", "Times New Roman", Times, serif;
   --font-mono: ui-monospace, Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #111110;
-    --surface: #1a1a19;
-    --surface-2: #232321;
-    --border: #2f2f2c;
-    --text: #ffffff;
-    --text-2: #c3c2b7;
-    --muted: #8f8e86;
-    --blue: #3987e5;
-    --blue-light: #2f5f9c;
-    --red: #e66767;
-    --red-bg: #3a1f1f;
-    --green: #4cbb6c;
-    --green-bg: #1d3324;
-    --grid: #2b2b29;
-    --amber: #e0a03c;
-    --amber-light: #5a4220;
-    --shadow: none;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #111110; --surface: #1a1a19; --surface-2: #232321; --border: #2f2f2c;
-  --text: #ffffff; --text-2: #c3c2b7; --muted: #8f8e86; --blue: #3987e5; --blue-light: #2f5f9c;
-  --red: #e66767; --red-bg: #3a1f1f; --green: #4cbb6c; --green-bg: #1d3324; --grid: #2b2b29; --shadow: none;
-  --amber: #e0a03c; --amber-light: #5a4220;
 }
 
 * { box-sizing: border-box; }
@@ -67,7 +46,7 @@ a { color: var(--blue); }
   position: sticky; top: 0; z-index: 5;
 }
 .brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.logo { font-weight: 700; font-size: 20px; letter-spacing: -.01em; }
+.logo { font-weight: 700; font-size: 21px; }
 .tagline { color: var(--text-2); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .run-picker { color: var(--text-2); display: flex; gap: 6px; align-items: center; }
@@ -80,13 +59,13 @@ select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid 
 main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 8px; display: grid; gap: 16px; }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
-.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 12px 14px; box-shadow: var(--shadow); }
 .kpi .label { color: var(--text-2); font-size: 12px; }
-.kpi .value { font-size: 26px; font-weight: 650; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.kpi .value { font-size: 28px; font-weight: 400; font-variant-numeric: tabular-nums; }
 .kpi .sub { color: var(--muted); font-size: 12px; }
 .kpi.alert .value { color: var(--red); }
 
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; margin-bottom: 12px; }
 h2 { margin: 0; font-size: 16px; }
 .hint { margin: 0; color: var(--text-2); font-size: 13px; }
@@ -94,7 +73,7 @@ h2 { margin: 0; font-size: 16px; }
 .evo-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
 @media (max-width: 900px) { .evo-grid { grid-template-columns: 1fr; } }
 .field { margin: 0; }
-.field img { width: 100%; height: auto; display: block; border-radius: 8px; background: #fff; border: 1px solid var(--border); aspect-ratio: 1080 / 432; object-fit: contain; }
+.field img { width: 100%; height: auto; display: block; border-radius: 2px; background: #fff; border: 1px solid var(--border); aspect-ratio: 1080 / 432; object-fit: contain; }
 .player { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .player input[type=range] { flex: 1 1 160px; accent-color: var(--blue); }
 .btn { font: inherit; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); border-radius: 6px; padding: 3px 12px; cursor: pointer; }
@@ -110,13 +89,13 @@ figcaption b { color: var(--text); }
 .legend { display: flex; gap: 14px; color: var(--text-2); font-size: 12px; margin-bottom: 4px; flex-wrap: wrap; }
 .swatch { display: inline-block; vertical-align: middle; margin-right: 5px; }
 .swatch-line { width: 16px; height: 2px; background: var(--blue); }
-.swatch-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue-light); }
+.swatch-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--blue-light); }
 .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
 .chart .axis text { fill: var(--muted); font-size: 11px; }
 .chart .gridline { stroke: var(--grid); }
-.chart .best { stroke: var(--blue); stroke-width: 2; fill: none; }
-.chart .best-pt { fill: var(--blue); stroke: var(--surface); stroke-width: 2; }
-.chart .pop { fill: var(--blue-light); opacity: .8; }
+.chart .best { stroke: var(--blue); stroke-width: 1.4; fill: none; }
+.chart .best-pt { fill: var(--blue); stroke: var(--surface); stroke-width: 1.5; }
+.chart .pop { fill: none; stroke: var(--blue-light); stroke-width: 1; }
 .chart .sel { stroke: var(--text-2); stroke-dasharray: 3 3; }
 .chart .hit { fill: transparent; cursor: pointer; }
 
@@ -186,7 +165,7 @@ a.pubkey:hover { color: var(--blue); text-decoration: underline; }
 .stake .bar i.low { background: var(--red); }
 
 .economy { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
-.economy > div { background: var(--surface-2); border-radius: 8px; padding: 8px 10px;
+.economy > div { background: var(--surface-2); border-radius: 3px; padding: 8px 10px;
   display: flex; flex-direction: column; justify-content: space-between; gap: 2px; }
 .economy .label { color: var(--text-2); font-size: 12px; }
 .economy .value { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -204,7 +183,7 @@ a.pubkey:hover { color: var(--blue); text-decoration: underline; }
 
 .report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 16px; }
 .report-grid figure { margin: 0; }
-.report-grid img { width: 100%; height: auto; background: #fff; border-radius: 8px; border: 1px solid var(--border); }
+.report-grid img { width: 100%; height: auto; background: #fff; border-radius: 2px; border: 1px solid var(--border); }
 .report-grid figcaption { font-weight: 600; color: var(--text); margin: 0 0 6px; }
 
 footer { max-width: 1280px; margin: 0 auto; padding: 8px 24px calc(24px + env(safe-area-inset-bottom, 0px)); color: var(--muted); font-size: 12px; }
