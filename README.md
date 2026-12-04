@@ -240,11 +240,11 @@ cmake --build worker_cpp/build/cmake --config Release      # -> worker_cpp/worke
 
 | Layer | State |
 |---|---|
-| Solana program (Anchor 1.2): escrow, tasks, stakes, commitments, audits, slashing, payouts in USDC | ✅ on devnet: [`5ChZDUU3…7cTXwrLrQPC`](https://explorer.solana.com/address/5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC?cluster=devnet) |
-| RANS tasks: SuperWing wings, ADflow in a pinned container, restart audits | ✅ live job on devnet |
-| Remote miner node: finds its tasks on chain, signs its own results | ✅ packaged for Windows machines without Python |
-| Lattice-Boltzmann worker, validated on the cylinder benchmark; genetic algorithm | ✅ |
-| Dashboard (live and replay), run report, mock ledger, tests | ✅ |
+| Solana program (Anchor 1.2): escrow, tasks, stakes, commitments, audits, slashing, payouts in USDC | on devnet: [`5ChZDUU3…7cTXwrLrQPC`](https://explorer.solana.com/address/5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC?cluster=devnet) |
+| RANS tasks: SuperWing wings, ADflow in a pinned container, restart audits | live job on devnet |
+| Remote miner node: finds its tasks on chain, signs its own results | packaged for Windows machines without Python |
+| Lattice-Boltzmann worker, validated on the cylinder benchmark; genetic algorithm | done |
+| Dashboard (live and replay), run report, mock ledger, tests | done |
 
 Before mainnet:
 
