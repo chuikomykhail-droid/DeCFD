@@ -1,5 +1,7 @@
 # DeCFD
 
+![A wing profile evolving over 30 generations, every candidate computed by miners on Solana devnet: the best shape of each generation and the flow around it](docs/demo/data/run/report/evolution.gif)
+
 **A Solana compute network for engineering simulation.** Miners run CFD on their own
 machines. Clients pay in USDC. A verifier audits a sample of the work, and a miner caught
 faking a result loses its stake. Cheating costs more than it earns.
