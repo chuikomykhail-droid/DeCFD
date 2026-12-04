@@ -27,7 +27,7 @@ import numpy as np
 from matplotlib.ticker import AutoMinorLocator, MaxNLocator, MultipleLocator
 
 from geometry import shape_outline
-from plot_style import BODY, CRIMSON, INK, INK_2, NAVY, RAMP, SIGNED_CMAP, STEEL, open_frame
+from plot_style import BODY, CRIMSON, INK, INK_2, NAVY, RAMP, SIGNED_CMAP, SPEED_CMAP, STEEL, open_frame
 from runs import latest_run_dir, write_json
 from visualizer import U_IN, Visualizer, draw_speed, load_field, speed_colorbar
 
@@ -261,22 +261,40 @@ def fig_network(events, participants, out):
 
 
 # ------------------------------------------------------------------------------ animations
-def gif_evolution(run_dir, out, width=900, duration=500):
+def save_gif(images, path, duration, hold=0, colors=256):
+    """Frames at their native size (no resampling, which blurs the type) with one palette for
+    the whole animation, built from a sample of frames so it keeps the greys of the text."""
+    from PIL import Image
+    rgb = [im.convert("RGB") for im in images]
+    sample = rgb[::max(1, len(rgb) // 6)][:6] + [rgb[-1]]
+    w, h = rgb[0].size
+    # Plus a strip of both colour maps and the greys of the text, so rare colours (the colour
+    # bar's ends, the type) get palette entries of their own
+    t = np.linspace(0, 1, w)
+    ramps = [SPEED_CMAP(t)[:, :3], SIGNED_CMAP(t)[:, :3], np.repeat(t[:, None], 3, axis=1)]
+    strip = np.concatenate([np.repeat(r[None], h // 3 + 1, axis=0) for r in ramps])[:h]
+    sample.append(Image.fromarray((strip * 255).astype(np.uint8)))
+    sheet = Image.new("RGB", (w, h * len(sample)))
+    for i, im in enumerate(sample):
+        sheet.paste(im, (0, h * i))
+    palette = sheet.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    frames = [im.quantize(palette=palette, dither=Image.Dither.NONE) for im in rgb]
+    frames += [frames[-1]] * hold
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=duration, loop=0, optimize=True)
+    return path
+
+
+def gif_evolution(run_dir, out, duration=500):
     from PIL import Image
     files = sorted(glob.glob(os.path.join(run_dir, "frames", "field_*.png")))
     if not files:
         return None
-    frames = []
+    images = []
     for f in files:
         with Image.open(f) as im:
-            h = round(im.height * width / im.width)
-            # A small palette without dithering keeps the GIF compact
-            frames.append(im.convert("RGB").resize((width, h), Image.LANCZOS)
-                          .quantize(colors=64, dither=Image.Dither.NONE))
-    frames += [frames[-1]] * 4   # hold the final design for a moment
-    path = os.path.join(out, "evolution.gif")
-    frames[0].save(path, save_all=True, append_images=frames[1:], duration=duration, loop=0)
-    return path
+            images.append(im.convert("RGB"))
+    # Hold the final design for a moment
+    return save_gif(images, os.path.join(out, "evolution.gif"), duration, hold=4)
 
 
 def gif_startup(history, run_dir, out, n_frames=60):
@@ -313,7 +331,7 @@ def gif_startup(history, run_dir, out, n_frames=60):
     solid[:, -1] = False
     frames = []
     for k, w in enumerate(snaps):
-        fig, ax = plt.subplots(figsize=(9, 3.4))
+        fig, ax = plt.subplots(figsize=(9, 3.4), dpi=150)
         ax.imshow(np.ma.masked_where(solid, w), cmap=SIGNED_CMAP.with_extremes(bad=BODY),
                   vmin=-lim, vmax=lim, origin="upper", interpolation="bilinear")
         ax.contour(solid, levels=[0.5], colors=INK, linewidths=0.6)
@@ -326,14 +344,11 @@ def gif_startup(history, run_dir, out, n_frames=60):
         ax.set_title(rf"$tU_\infty/c = {chords:.1f}$", loc="right", fontsize=11.5)
         fig.tight_layout()
         fig.canvas.draw()
-        frames.append(Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3])
-                      .quantize(colors=64, dither=Image.Dither.NONE))
+        frames.append(Image.fromarray(np.asarray(fig.canvas.buffer_rgba())[:, :, :3].copy()))
         plt.close(fig)
     shutil.rmtree(tmp, ignore_errors=True)
-    frames += [frames[-1]] * 10   # rest on the developed flow
-    path = os.path.join(out, "startup.gif")
-    frames[0].save(path, save_all=True, append_images=frames[1:], duration=80, loop=0)
-    return path
+    # Rest on the developed flow
+    return save_gif(frames, os.path.join(out, "startup.gif"), 80, hold=10)
 
 
 # ------------------------------------------------------------------------------ summary
