@@ -97,6 +97,14 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     <details style="margin-top:12px"><summary>All numbers</summary><div class="table-wrap" id="cond-table"></div></details>
   </section>
 
+  <section id="surface">
+    <h2>The flow on the wing</h2>
+    <p class="sub">Our solve at condition 7 (Mach 0.76, angle of attack 9.4°). Left: the pressure coefficient on the
+      upper surface, seen from above, with the flow coming from the top. Right: the pressure along the chord at three
+      spanwise stations; the kink on the root section is a weak shock. Drawn from ADflow's own surface output.</p>
+    <div class="card"><img src="wing_cp.png" alt="Pressure coefficient on the upper surface of the wing and along the chord at three stations" style="display:block;width:100%;height:auto"></div>
+  </section>
+
   <section id="convergence">
     <h2>How the solution settles</h2>
     <p class="sub">Lift minus the cluster's final value, per fine-grid solver cycle. On 16 GB the authors' Newton-Krylov
