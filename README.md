@@ -80,6 +80,12 @@ ADflow RANS solve in the MDO Lab Docker image.
 | Largest drag difference | 0.30 counts (tolerance 1 count) |
 | Cost | 17 hours on a Ryzen 5 6600H laptop, 5.9 GB peak memory |
 
+![Pressure coefficient on the upper surface of the SuperWing wing and along the chord at three spanwise stations, from our ADflow solve](docs/superwing/wing_cp.png)
+
+*Our solve at condition 7 (Mach 0.76, 9.4°): pressure on the upper surface, and along the
+chord at three stations, with a weak shock near the root. Drawn from ADflow's own surface output
+by [pilot/superwing/wing_cp.py](pilot/superwing/wing_cp.py).*
+
 Two things had to be found first ([pilot/README.md](pilot/README.md)):
 
 - **Geometry.** The dataset's `configs.dat` gives the root geometry only approximately. A root
@@ -228,6 +234,7 @@ results.
 | `python orchestrator_py/report.py [run]` | Rebuild a run's report (`--frames` also redraws the flow frames) |
 | `python orchestrator_py/export_demo.py [run]` | Export the dashboard and a run to `docs/demo/` (GitHub Pages) |
 | `python pilot/superwing/figures.py` | Redraw the SuperWing figures from `docs/superwing/data.json` |
+| `python pilot/superwing/wing_cp.py <condition>/wing_000_surf.plt 7` | Draw the surface pressure of one condition from ADflow's surface file |
 | `python -m unittest discover -s tests` | Ledger rules, worker determinism, fraud detection (≈ 15 s) |
 | `python validation/cylinder.py` | Cylinder benchmark (≈ 1.5 h; needs the bigger-grid builds, see the script) |
 
