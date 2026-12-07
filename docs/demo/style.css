@@ -46,7 +46,8 @@ a { color: var(--blue); }
   position: sticky; top: 0; z-index: 5;
 }
 .brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.logo { font-weight: 700; font-size: 21px; }
+.logo { font-weight: 700; font-size: 21px; color: var(--text); text-decoration: none; }
+a.logo:hover { text-decoration: underline; }
 .tagline { color: var(--text-2); }
 .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .run-picker { color: var(--text-2); display: flex; gap: 6px; align-items: center; }
