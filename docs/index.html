@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeCFD: engineering CFD on a Solana compute network</title>
+<meta name="description" content="DeCFD is a Solana compute network for engineering CFD. Miners compute on their own machines, a verifier audits a hidden sample and catches fakes in minutes, and a Solana program pays honest work and slashes cheaters.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="DeCFD: engineering CFD on a Solana compute network">
+<meta property="og:description" content="TU Munich SuperWing wings recomputed to their cluster's numbers, audits that catch a faked RANS result in 3 minutes, and a live network on Solana devnet.">
+<meta property="og:url" content="https://chuikomykhail-droid.github.io/DeCFD/">
+<meta property="og:image" content="https://chuikomykhail-droid.github.io/DeCFD/superwing/wing_cp.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman"), url("fonts/lmroman10-regular.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: italic; font-weight: 400; font-display: swap;
+  src: local("Latin Modern Roman Italic"), url("fonts/lmroman10-italic.otf") format("opentype"); }
+@font-face { font-family: "Latin Modern Roman"; font-style: normal; font-weight: 700; font-display: swap;
+  src: local("Latin Modern Roman Bold"), url("fonts/lmroman10-bold.otf") format("opentype"); }
+/* The tokens of superwing/ and demo/. Dark mode keeps the figures on paper, dimmed a little. */
+:root {
+  color-scheme: light;
+  --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --border: #e4e0d6;
+  --text: #1b1b1b; --text-2: #5a554d; --muted: #857f74;
+  --series: #1f3b5a; --on-series: #ffffff; --link: #1f3b5a;
+  --good: #4d5e22; --bad: #9e1b32;
+  --paper: #ffffff; --paper-filter: none;
+  --font: "Latin Modern Roman", "CMU Serif", "Times New Roman", Times, serif;
+  --mono: ui-monospace, Consolas, "SF Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #151513; --surface: #1d1c19; --surface-2: #27261f; --border: #38352e;
+    --text: #ecebe6; --text-2: #bbb5a9; --muted: #8f897d;
+    --series: #a9c2db; --on-series: #151513; --link: #a9c2db;
+    --good: #b7c47e; --bad: #e48a98;
+    --paper: #ededed; --paper-filter: brightness(.93);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151513; --surface: #1d1c19; --surface-2: #27261f; --border: #38352e;
+  --text: #ecebe6; --text-2: #bbb5a9; --muted: #8f897d;
+  --series: #a9c2db; --on-series: #151513; --link: #a9c2db;
+  --good: #b7c47e; --bad: #e48a98;
+  --paper: #ededed; --paper-filter: brightness(.93);
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 var(--font); }
+a { color: var(--link); }
+.mono { font-family: var(--mono); font-size: 13px; }
+
+.top { border-bottom: 1px solid var(--border); background: var(--surface); }
+.top-in { max-width: 1040px; margin: 0 auto; padding: 12px 16px; display: flex; flex-wrap: wrap;
+  align-items: baseline; justify-content: space-between; gap: 4px 20px; }
+.brand { font-weight: 700; font-size: 21px; color: var(--text); text-decoration: none; }
+.top nav { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 15px; }
+.top nav a { color: var(--text-2); text-decoration: none; }
+.top nav a:hover { color: var(--text); text-decoration: underline; }
+
+.page { max-width: 1040px; margin: 0 auto; padding: 0 16px 48px; }
+section { margin-top: 56px; scroll-margin-top: 16px; }
+.kicker { color: var(--text-2); font-size: 14px; letter-spacing: .02em; margin: 0 0 10px; }
+h1 { font-size: clamp(32px, 5.2vw, 46px); line-height: 1.12; margin: 0 0 18px; font-weight: 400; }
+h2 { font-size: 27px; line-height: 1.25; margin: 0 0 8px; font-weight: 400; }
+h3 { font-size: 18px; line-height: 1.3; margin: 0 0 6px; font-weight: 700; }
+.lede { font-size: 19px; color: var(--text-2); margin: 0; }
+.sub { color: var(--text-2); max-width: 760px; margin: 0 0 20px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 18px; min-width: 0; }
+.card p { margin: 0; color: var(--text-2); font-size: 16px; }
+
+/* Hero */
+.hero { margin-top: 44px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 36px; align-items: center; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+.btn { display: inline-block; font: inherit; font-size: 16px; padding: 8px 16px; border-radius: 3px; text-decoration: none;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.btn:hover { border-color: var(--text-2); }
+.btn.primary { background: var(--series); border-color: var(--series); color: var(--on-series); }
+.btn.primary:hover { opacity: .9; }
+figure { margin: 0; }
+.paper { background: var(--paper); border: 1px solid var(--border); border-radius: 3px; padding: 10px; }
+.paper img { display: block; width: 100%; height: auto; filter: var(--paper-filter); }
+figcaption { color: var(--text-2); font-size: 14px; margin-top: 8px; line-height: 1.45; }
+
+/* Proof strip */
+.proof { margin-top: 44px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 3px; padding: 16px;
+  display: flex; flex-direction: column; gap: 6px; }
+.tile .v { font-size: 34px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.tile .l { color: var(--text-2); font-size: 15px; line-height: 1.4; flex: 1; }
+.tile a { font-size: 14px; }
+
+/* How it works */
+.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.steps .n { display: block; color: var(--muted); font-size: 15px; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.audit-fig { margin-top: 16px; }
+
+/* Cases */
+.cases { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+a.case { display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: inherit; }
+a.case:hover { border-color: var(--text-2); }
+a.case:hover h3 { text-decoration: underline; }
+.case .paper { padding: 6px; }
+.case .tag { color: var(--muted); font-size: 14px; margin: 4px 0 0; }
+.case h3 { font-size: 21px; font-weight: 400; margin: 0; }
+.case .more { color: var(--link); font-size: 16px; margin-top: auto; }
+
+/* Who / status */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.card ul { margin: 6px 0 0; padding-left: 20px; color: var(--text-2); font-size: 16px; }
+.card li + li { margin-top: 6px; }
+.card li b { color: var(--text); font-weight: 400; }
+.state { display: inline-block; font-size: 13px; padding: 1px 9px; border-radius: 999px; margin-bottom: 8px;
+  border: 1px solid currentColor; }
+.state.good { color: var(--good); }
+.state.plain { color: var(--text-2); }
+
+footer { margin-top: 64px; border-top: 1px solid var(--border); padding-top: 16px; color: var(--text-2); font-size: 14px; }
+footer p { margin: 0 0 8px; }
+.addr { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .hero { grid-template-columns: 1fr; gap: 24px; margin-top: 32px; }
+  .proof { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .steps, .cases, .pair { grid-template-columns: 1fr; }
+}
+@media (max-width: 480px) {
+  body { font-size: 16px; }
+  .lede { font-size: 17px; }
+  section { margin-top: 44px; }
+  .tile { padding: 12px; }
+  .tile .v { font-size: 27px; }
+  .tile .l { font-size: 14px; }
+  .card { padding: 14px; }
+  .btn { padding: 7px 13px; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="./">DeCFD</a>
+    <nav aria-label="Sections">
+      <a href="#how">How it works</a>
+      <a href="#cases">Results</a>
+      <a href="#status">Status</a>
+      <a href="https://github.com/chuikomykhail-droid/DeCFD">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main class="page">
+  <section class="hero" aria-labelledby="title">
+    <div>
+      <p class="kicker">Decentralized CFD on Solana · running on devnet</p>
+      <h1 id="title">A Solana compute network for engineering CFD</h1>
+      <p class="lede">Miners run industrial flow simulations on their own machines. A verifier audits a hidden
+        sample and catches a faked result in minutes. A Solana program holds the client's budget in escrow,
+        pays for honest work and slashes the stake of a miner caught cheating.</p>
+      <div class="actions">
+        <a class="btn primary" href="superwing/">TU Munich validation</a>
+        <a class="btn" href="demo/">Watch the demo</a>
+        <a class="btn" href="https://github.com/chuikomykhail-droid/DeCFD">GitHub</a>
+      </div>
+    </div>
+    <figure>
+      <div class="paper"><img src="img/wing_hero.png" width="750" height="616"
+        alt="Pressure coefficient on the upper surface of a swept transonic wing, from the root to the tip"></div>
+      <figcaption>Pressure on a TU Munich SuperWing wing at Mach 0.76, computed with the authors' ADflow RANS
+        pipeline (3.5 million cells) on a 16 GB laptop. Lines a–c mark the sections plotted on the
+        <a href="superwing/#surface">validation page</a>.</figcaption>
+    </figure>
+  </section>
+
+  <section class="proof" aria-label="Results so far">
+    <div class="tile"><div class="v">8 / 8</div>
+      <div class="l">flight conditions match TU Munich's 160-core cluster: lift within 0.00013, drag within 0.3 counts</div>
+      <a href="superwing/#agreement">the comparison</a></div>
+    <div class="tile"><div class="v">3 min</div>
+      <div class="l">to catch a miner that stopped its RANS solve early, where a re-run would take 1.5 hours</div>
+      <a href="superwing/#network">the live job</a></div>
+    <div class="tile"><div class="v">1,863</div>
+      <div class="l">transactions on Solana devnet in one run: 571 tasks, 3 faked results, all caught</div>
+      <a href="demo/">the replay</a></div>
+    <div class="tile"><div class="v">4</div>
+      <div class="l">office laptops as miners, each signing its results with its own devnet wallet</div>
+      <a href="demo/">the replay</a></div>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="sub">A design study needs hundreds of independent CFD runs, a natural job for a network of other
+      people's machines. The hard part is trusting a result you did not compute: checking it honestly means
+      running it again. DeCFD makes a fake result a losing bet.</p>
+    <ol class="steps">
+      <li class="card"><span class="n">1</span>
+        <h3>The client escrows the budget</h3>
+        <p>A job on the Solana program locks the budget in escrow and pins the solver: the container recipe by
+          hash, down to the base image digest. Each case becomes a task carrying a hash of its inputs.</p></li>
+      <li class="card"><span class="n">2</span>
+        <h3>Miners compute in the pinned container</h3>
+        <p>A miner puts up a stake, finds its tasks on chain and runs exactly the pinned pipeline. It commits a
+          hash of its result and stores its converged flow field, so the result cannot change after the fact.</p></li>
+      <li class="card"><span class="n">3</span>
+        <h3>The verifier audits, the chain settles</h3>
+        <p>A sample drawn from a pre-committed secret seed is audited by restarting the solver from the miner's
+          own flow field for 30 cycles. A real solution starts converged and stays at the claimed lift and drag.
+          Honest work is paid from escrow; a miner caught faking loses half its stake.</p></li>
+    </ol>
+    <figure class="audit-fig">
+      <div class="paper"><img src="superwing/restart_audit.png" width="1552" height="476" loading="lazy"
+        alt="Density residual of each miner's flow field at the restart and after 30 cycles: the honest miner's is below the limit of 2, the one that stopped early is near 20"></div>
+      <figcaption>Restart audits in the live devnet job. The honest miner's field started converged and was
+        accepted. A miner that stopped at 300 of 1,500 cycles started ten times above the limit and was slashed
+        3 minutes into its audit. A third miner submitted made-up numbers with no flow field behind them and was
+        slashed too.</figcaption>
+    </figure>
+  </section>
+
+  <section id="cases">
+    <h2>Two runs you can check</h2>
+    <p class="sub">Both pages are built from the runs' own records and link each payment and slash to its
+      transaction on the Solana explorer.</p>
+    <div class="cases">
+      <a class="case card" href="superwing/">
+        <div class="paper"><img src="superwing/agreement.png" width="1520" height="711" loading="lazy"
+          alt="Lift and drag computed by DeCFD against the TU Munich cluster's published values: all eight points on the diagonal"></div>
+        <p class="tag">Industrial RANS · 3D transonic wing · ADflow</p>
+        <h3>TU Munich's SuperWing, recomputed</h3>
+        <p>A wing from TU Munich's public SuperWing dataset, recomputed with the authors' own pipeline on a 16 GB
+          laptop: all eight flight conditions match their cluster. The same cases then ran as tasks on devnet,
+          where restart audits caught both cheating miners and paid the honest one.</p>
+        <span class="more">Open the validation →</span>
+      </a>
+      <a class="case card" href="demo/">
+        <div class="paper"><img src="demo/data/run/report/network.png" width="1808" height="730" loading="lazy"
+          alt="Tasks and audits per epoch of the four-laptop run, and the tokens each miner earned"></div>
+        <p class="tag">The network at scale · 2D lattice Boltzmann · genetic algorithm</p>
+        <h3>Four laptops on devnet</h3>
+        <p>A genetic algorithm searched for a wing profile while four office laptops computed 452 of its 571
+          candidates, reading tasks from the program and signing results with their own wallets. 144 audits,
+          3 fakes caught, the cheater banned; 1,863 transactions cost 0.0093 SOL in fees.</p>
+        <span class="more">Watch the replay →</span>
+      </a>
+    </div>
+  </section>
+
+  <section id="who">
+    <h2>Who it is for</h2>
+    <div class="pair">
+      <div class="card">
+        <h3>Engineers and researchers who need hundreds of CFD runs</h3>
+        <p>Design sweeps, optimisation loops and training data for ML surrogates are hundreds to thousands of
+          independent cases. Post them as one job, pay only for results that survive the audits, and know
+          exactly which pipeline computed each one.</p>
+      </div>
+      <div class="card">
+        <h3>Owners of idle hardware</h3>
+        <p>Workstations, lab servers and office laptops sit idle at night. The packaged miner node runs on
+          Windows without Python: it checks its own CPU against reference cases, finds tasks on chain and earns
+          for every result that survives the audits. Cheating costs more than it earns.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="status">
+    <h2>Status and what comes next</h2>
+    <p class="sub">A working prototype on Solana devnet. Not on mainnet yet, and the list below is what stands
+      between the two.</p>
+    <div class="pair">
+      <div class="card">
+        <span class="state good">working on devnet</span>
+        <ul>
+          <li><b>Solana program</b> (Anchor): escrow, tasks, stakes, commitments, audits, slashing and payouts,
+            all as SPL token transfers in a test token with USDC's decimals.</li>
+          <li><b>RANS tasks</b>: SuperWing wings in a pinned ADflow container, checked by restart audits.</li>
+          <li><b>Miner node</b> packaged for Windows machines; it signs its own results.</li>
+          <li><b>Our own 2D lattice-Boltzmann solver</b>, bit-exact on any x86 CPU and validated on the cylinder
+            benchmark.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <span class="state plain">before mainnet</span>
+        <ul>
+          <li><b>More than one verifier.</b> Today one trusted verifier audits everything. Next: a verifier set, a
+            fee per audit, and the audit seed drawn on chain.</li>
+          <li><b>Storage for flow fields.</b> A RANS result is a 200 MB field, kept in one local store for now;
+            every verifier must be able to reach it for the whole challenge window.</li>
+          <li><b>Unstaking and rent.</b> A delayed stake withdrawal, and closing paid task accounts.</li>
+          <li><b>Mainnet with USDC</b> once these are in place.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p><a href="https://github.com/chuikomykhail-droid/DeCFD">github.com/chuikomykhail-droid/DeCFD</a>,
+      MIT licence ·
+      <a href="https://github.com/chuikomykhail-droid/DeCFD/blob/main/architecture.md">architecture and economics</a></p>
+    <p>Solana program on devnet:
+      <a class="addr" href="https://explorer.solana.com/address/5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC?cluster=devnet">5ChZDUU3RrNuUBHUBfNgFhj44bNoq5VRQ7cTXwrLrQPC</a></p>
+    <p>Wing data: <a href="https://huggingface.co/datasets/yunplus/SuperWing">SuperWing</a>, Thuerey group,
+      TU Munich (CC BY-SA 4.0) · pipeline:
+      <a href="https://github.com/tum-pbs/AeroTransformer">tum-pbs/AeroTransformer</a> (Apache-2.0) with the MDO
+      Lab's pyHyp and ADflow · type: Latin Modern (GUST Font License)</p>
+  </footer>
+</main>
+</body>
+</html>

@@ -27,6 +27,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 var(
 a { color: var(--link); }
 .page { max-width: 1040px; margin: 0 auto; padding: 40px 16px 64px; }
 .kicker { color: var(--text-2); font-size: 14px; letter-spacing: .02em; margin: 0 0 8px; }
+.kicker .home { color: var(--text); font-weight: 700; }
 h1 { font-size: clamp(30px, 5vw, 42px); line-height: 1.15; margin: 0 0 16px; font-weight: 400; }
 h2 { font-size: 25px; line-height: 1.25; margin: 0 0 8px; font-weight: 400; }
 h3 { font-size: 17px; margin: 0 0 4px; font-weight: 700; }
@@ -74,7 +75,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
 <body>
 <main class="page">
   <header>
-    <p class="kicker">DeCFD · decentralized CFD on Solana · built at Dev3pack, November 2026</p>
+    <p class="kicker"><a class="home" href="../">DeCFD</a> · decentralized CFD on Solana · built at Dev3pack, November 2026</p>
     <h1>Industrial CFD on a Solana compute network, checked against TU Munich's cluster</h1>
     <p class="lede">SuperWing is a public dataset of 3D transonic wings from the Thuerey group at TU Munich, computed on a
       160-core cluster. We recomputed one of its wings with the group's own pipeline (pyHyp mesh, ADflow RANS, 3.5 million
@@ -297,6 +298,7 @@ footer { margin-top: 56px; color: var(--text-2); font-size: 14px; border-top: 1p
     const times = ev.filter(e => e.t && e.ix !== "initialize" && e.ix !== "register_miner").map(e => e.t);
     const span = Math.max(...times) - Math.min(...times);
     document.getElementById("network").classList.remove("hidden");
+    if (location.hash === "#network") document.getElementById("network").scrollIntoView();
     const nT = R.tasks.length, nM = Object.keys(R.miners).length;
     const nA = R.tasks.filter(t => t.audited).length, caught = R.tasks.filter(t => t.audit_ok === false);
     const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
